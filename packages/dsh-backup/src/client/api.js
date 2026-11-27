@@ -8,6 +8,7 @@ export const BACKUP_VERSIONS_ROUTE = '/api/starlong/dsh-backup/versions'
 export const BACKUP_VERIFY_ROUTE = '/api/starlong/dsh-backup/verify'
 export const BACKUP_RESTORE_STREAM_ROUTE = '/api/starlong/dsh-backup/restore-stream'
 export const BACKUP_UPLOAD_ROUTE = '/api/starlong/dsh-backup/upload'
+export const BACKUP_TEST_ROUTE = '/api/starlong/dsh-backup/test'
 
 /** 把根绝对路径端点挂到页面 base 下，兼容带路径前缀的反向代理。 */
 export function resolveApiUrl(path) {

@@ -7,6 +7,9 @@ import { chmod, mkdir, open, readFile, readdir, stat, unlink, writeFile } from '
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { connect as tlsConnect } from 'node:tls'
 import { buildMatcher, dshHome, describeChildren, scanTree, DEFAULT_PRESET } from './rules.js'
 import { checkVerifier } from './crypto.js'
 import { peekAesVerifier, readZip, writeZip } from './zip.js'
@@ -33,10 +36,81 @@ const VERIFY_ROUTE = '/api/starlong/dsh-backup/verify'
 const RESTORE_ROUTE = '/api/starlong/dsh-backup/restore'
 const RESTORE_STREAM_ROUTE = '/api/starlong/dsh-backup/restore-stream'
 const UPLOAD_ROUTE = '/api/starlong/dsh-backup/upload'
+const TEST_ROUTE = '/api/starlong/dsh-backup/test'
 const UPLOAD_PREFIX = 'dsh-backup-upload-'
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 const PROFILE_NAME = /^[A-Za-z0-9_-]{1,64}$/
 const PLUGIN_INSTALL_TIMEOUT_MS = 10 * 60 * 1000
+
+/** 直连探测用 node:https，绕开进程环境变量里的代理，确保测到的是真实直连。 */
+function measureDirect(targetUrl, timeoutMs) {
+  return new Promise(resolve => {
+    const target = new URL(targetUrl)
+    const started = Date.now()
+    let settled = false
+    const finish = result => { if (settled) return; settled = true; resolve(result) }
+    const req = httpsRequest({
+      host: target.hostname,
+      port: Number(target.port) || 443,
+      path: target.pathname || '/',
+      method: 'GET',
+      timeout: timeoutMs,
+      headers: { Host: target.hostname, 'User-Agent': 'dsh-backup' },
+    }, res => {
+      res.resume()
+      finish({ ms: Date.now() - started })
+    })
+    req.on('timeout', () => { req.destroy(); finish({ error: 'timeout' }) })
+    req.on('error', error => finish({ error: error?.message || String(error) }))
+    req.end()
+  })
+}
+
+function systemProxy() {
+  return process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || ''
+}
+
+function measureProxy(proxyUrl, targetUrl, timeoutMs) {
+  return new Promise(resolve => {
+    let proxy, target
+    const normalized = /^[a-z][a-z0-9+.-]*:\/\//i.test(proxyUrl) ? proxyUrl : 'http://' + proxyUrl
+    try { proxy = new URL(normalized); target = new URL(targetUrl) }
+    catch { resolve({ error: 'bad proxy url' }); return }
+    if (proxy.protocol !== 'http:' && proxy.protocol !== 'https:') { resolve({ error: 'unsupported proxy protocol' }); return }
+    const started = Date.now()
+    let settled = false
+    const finish = result => { if (settled) return; settled = true; resolve(result) }
+    const headers = {}
+    if (proxy.username || proxy.password) {
+      const auth = decodeURIComponent(proxy.username) + ':' + decodeURIComponent(proxy.password)
+      headers['proxy-authorization'] = 'Basic ' + Buffer.from(auth).toString('base64')
+    }
+    const requester = proxy.protocol === 'https:' ? httpsRequest : httpRequest
+    const req = requester({
+      host: proxy.hostname,
+      port: Number(proxy.port) || (proxy.protocol === 'https:' ? 443 : 80),
+      method: 'CONNECT',
+      path: target.hostname + ':' + (target.port || 443),
+      headers,
+      timeout: timeoutMs,
+    })
+    req.on('timeout', () => req.destroy())
+    req.on('error', error => finish({ error: error?.message || String(error) }))
+    req.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) { socket.destroy(); finish({ error: 'proxy ' + res.statusCode }); return }
+      const tls = tlsConnect({ socket, servername: target.hostname }, () => {
+        tls.write('GET ' + (target.pathname || '/') + ' HTTP/1.1\r\nHost: ' + target.hostname + '\r\nConnection: close\r\nUser-Agent: dsh-backup\r\n\r\n')
+      })
+      tls.setTimeout(timeoutMs, () => tls.destroy())
+      tls.on('error', error => finish({ error: error?.message || String(error) }))
+      tls.on('data', () => {
+        tls.destroy()
+        finish({ ms: Date.now() - started })
+      })
+    })
+    req.end()
+  })
+}
 
 /** volatile 代理取真实值。 */
 function unwrap(raw, fallback) {
@@ -724,6 +798,22 @@ export function apply(ctx, config) {
       sendJson(response, 200, { ok: true, count: times.length, latest })
     }
 
+    /** 并发测直连与代理两条线，各自独立不回退，便于对照当前网络真实速度。 */
+    const onTest = async (request, response) => {
+      if (rejectByConnection(ctx, request, response)) return
+      if (!isTrustedExport(request)) return sendJson(response, 403, { ok: false, error: 'forbidden' })
+      const body = await readJsonBody(request) ?? {}
+      const configured = typeof body?.proxy === 'string' ? body.proxy.trim() : ''
+      const system = systemProxy()
+      const proxyUrl = configured || system
+      const target = 'https://api.github.com'
+      const [direct, proxy] = await Promise.all([
+        measureDirect(target, 8000),
+        proxyUrl ? measureProxy(proxyUrl, target, 8000) : Promise.resolve({ error: 'no proxy' }),
+      ])
+      sendJson(response, 200, { ok: true, direct, proxy, proxyConfigured: Boolean(proxyUrl) })
+    }
+
     /** 校验备份包：只认约定头与回环同源，支持本地绝对路径或 backups 内文件名，返回缺失/不符清单。 */
     const onVerify = async (request, response) => {
       if (rejectByConnection(ctx, request, response)) return
@@ -870,6 +960,7 @@ export function apply(ctx, config) {
       webServer.register({ kind: 'exact', path: RESTORE_ROUTE, handler: onRestore }),
       webServer.register({ kind: 'exact', path: RESTORE_STREAM_ROUTE, handler: onRestoreStream }),
       webServer.register({ kind: 'exact', path: UPLOAD_ROUTE, handler: onUpload }),
+      webServer.register({ kind: 'exact', path: TEST_ROUTE, handler: onTest }),
     ]
     return () => {
       clearInterval(timer)

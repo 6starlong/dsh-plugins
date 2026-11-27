@@ -6,11 +6,15 @@ export interface Config {
   enabled?: boolean
   /** GitHub 目标仓库，预留给同步步骤。默认空串。 */
   repo?: string
-  /** 同步间隔小时，范围 1–168。默认 6。 */
-  intervalHours?: number
+  /** GitHub Token，默认空串。 */
+  token?: string
+  /** 备份加密口令，默认空串。 */
+  password?: string
+  /** 代理地址，默认空串。 */
+  proxy?: string
   /** 自动备份间隔小时，0 为关闭，范围 0–168。默认 0。 */
   autoBackupHours?: number
-  /** 保留备份份数，范围 3–30。默认 7。 */
+  /** 保留备份份数，范围 3–14。默认 7。 */
   retention?: number
   /** 当前选中的命名预设名，手动导出与自动备份都用它，空串为内置默认规则。默认空串。 */
   preset?: string

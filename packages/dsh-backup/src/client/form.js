@@ -1,26 +1,3 @@
-import { useSyncExternalStore } from 'react'
-
-/**
- * 把套件条目的表单作用域收敛到某个模块段。
- * SettingsFormModel 只认扁平字段；mutate 的 path 前面补上段路径即可写回嵌套配置。
- */
-export function sectionScope(scope, section) {
-  // 设置服务的 value/mutate 根就是插件 config 本体，路径直接从段名开始。
-  const prefix = [section]
-  const pick = value => value === undefined ? undefined : value?.[section]
-  return {
-    subscribe: cb => scope.subscribe(cb),
-    getSnapshot: () => {
-      const snap = scope.getSnapshot()
-      return { ...snap, value: pick(snap.value), base: pick(snap.base), user: pick(snap.user) }
-    },
-    mutate: (ops, revision) => scope.mutate(
-      ops.map(op => ({ ...op, path: [...prefix, ...op.path] })),
-      revision,
-    ),
-  }
-}
-
 /**
  * 直写配置卡片控制器：字段按声明的类型读默认值，乐观写入并带 revision 提交。
  * 快照按值缓存，避免 useSyncExternalStore 因新对象无限重渲染。
@@ -100,28 +77,8 @@ export class DirectCardController {
       ...handlers,
     }
   }
-  /** 宿主 hook 形状，供 useStore 包装成 React hook。 */
-  hook() {
-    return {
-      subscribe: cb => { this.listeners.add(cb); return () => this.listeners.delete(cb) },
-      getSnapshot: () => this.snapshot(),
-    }
-  }
-  asHook() {
-    const hook = this.hook()
-    return selector => useStore(hook, selector)
-  }
   dispose() {
     this.unsubscribe()
     this.listeners.clear()
   }
-}
-
-/** 把宿主 hook 形状转成 React hook；selector 直接透传，快照由控制器缓存。 */
-export function useStore(hook, selector) {
-  const read = () => {
-    const value = hook.getSnapshot()
-    return typeof selector === 'function' ? selector(value) : value
-  }
-  return useSyncExternalStore(hook.subscribe, read, read)
 }

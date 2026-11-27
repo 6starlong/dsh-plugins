@@ -2,11 +2,11 @@ import { useState, useEffect, useRef } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import { Button, Input, FileTypeIcon, classifyFileType } from '@deepseek-ai/dsh-client-ui-primitives'
 import { STYLE } from './styles.js'
-import { DaysInput, TextInput } from './fields.jsx'
+import { SyncInput } from './fields.jsx'
 import { SettingRow } from './components/SettingRow.jsx'
 import { RestoreOverlay } from './components/RestoreOverlay.jsx'
 import { DisclosureRow } from './components/DisclosureRow.jsx'
-import { BACKUP_EXPORT_ROUTE, BACKUP_TOKEN_HEADER, BACKUP_TREE_ROUTE, BACKUP_PRESET_ROUTE, BACKUP_REVEAL_ROUTE, BACKUP_VERSIONS_ROUTE, BACKUP_VERIFY_ROUTE, BACKUP_RESTORE_STREAM_ROUTE, BACKUP_UPLOAD_ROUTE, resolveApiUrl } from './api.js'
+import { BACKUP_EXPORT_ROUTE, BACKUP_TOKEN_HEADER, BACKUP_TREE_ROUTE, BACKUP_PRESET_ROUTE, BACKUP_REVEAL_ROUTE, BACKUP_VERSIONS_ROUTE, BACKUP_VERIFY_ROUTE, BACKUP_RESTORE_STREAM_ROUTE, BACKUP_UPLOAD_ROUTE, BACKUP_TEST_ROUTE, resolveApiUrl } from './api.js'
 import { SegmentedControl } from './components/SegmentedControl.jsx'
 
 /** 体积显示：保留一位小数，避免长数字撑破布局。 */
@@ -79,6 +79,36 @@ export function BackupPanel(props) {
   const [versions, setVersions] = useState({ count: 0, latest: null })
   const [error, setError] = useState(null)
   const [sectionOpen, setSectionOpen] = useState({})
+  const [cloudUploading, setCloudUploading] = useState(false)
+  const [cloudRestoring, setCloudRestoring] = useState(false)
+  const [cloudError, setCloudError] = useState('')
+  const [proxyTesting, setProxyTesting] = useState(false)
+  const [proxyTestResult, setProxyTestResult] = useState(null)
+  const proxyInputRef = useRef(null)
+  const cloudBusy = cloudUploading || cloudRestoring
+  const runCloud = async kind => {
+    if (cloudBusy) return
+    const setBusy = kind === 'upload' ? setCloudUploading : setCloudRestoring
+    setBusy(true)
+    setCloudError('')
+    try { setCloudError(t('backupCloudPending')) } finally { setBusy(false) }
+  }
+  const runProxyTest = async () => {
+    if (proxyTesting) return
+    setProxyTesting(true)
+    setProxyTestResult(null)
+    try {
+      const proxy = proxyInputRef.current?.value?.trim() || ''
+      const data = await request(BACKUP_TEST_ROUTE, { proxy })
+      const fmt = r => r?.ms != null ? r.ms + 'ms' : (r?.error === 'timeout' ? t('backupProxyTimeout') : (r?.error ? t('backupProxyFailed') + '（' + r.error + '）' : t('backupProxyFailed')))
+      const proxyPart = t('backupProxyVia') + ' ' + (data.proxyConfigured ? fmt(data.proxy) : t('backupProxyNoProxy'))
+      setProxyTestResult(proxyPart + ' · ' + t('backupProxyDirect') + ' ' + fmt(data.direct))
+    } catch (e) {
+      setProxyTestResult(e?.message || t('backupRestoreFailed'))
+    } finally {
+      setProxyTesting(false)
+    }
+  }
   const treeBoxRef = useRef(null)
   const [treeHeight, setTreeHeight] = useState(null)
   const toggleSection = key => setSectionOpen(prev => ({ ...prev, [key]: !prev[key] }))
@@ -506,23 +536,48 @@ export function BackupPanel(props) {
       state.failed ? jsx('p', { className: 'dsh-backup-form-note', style: STYLE.hint, children: t('saveFailed') }, 'hint') : null,
       jsx(DisclosureRow, {
         label: t('backupSync'),
-        description: t('backupSyncDesc'),
         open: !!sectionOpen.sync,
         onToggle: () => toggleSection('sync'),
-        actionLabel: sectionOpen.sync ? t('backupRestoreClose') : t('backupEdit'),
+        actionLabel: sectionOpen.sync ? t('backupRestoreClose') : t('backupConfigure'),
         children: jsxs('div', {
           className: 'dsh-backup-sync-body',
           children: [
-            jsx(SettingRow, {
-              label: t('backupRepo'),
-              description: t('backupRepoDesc'),
-              control: jsx(TextInput, { label: t('backupRepo'), value: state.repo, disabled: !state.writable, onCommit: props.setBackupRepo, bare: true }, 'repo-input'),
-            }, 'repo-row'),
-            jsx(SettingRow, {
-              label: t('backupInterval'),
-              description: t('backupIntervalDesc'),
-              control: jsx(DaysInput, { label: t('backupInterval'), suffix: t('backupIntervalSuffix'), value: state.intervalHours, max: 168, disabled: !state.writable, onCommit: props.setBackupInterval, bare: true }, 'interval-input'),
-            }, 'interval-row'),
+            jsxs('div', {
+              className: 'dsh-backup-restore-inline',
+              children: [
+                jsxs('div', {
+                  className: 'dsh-backup-restore-fields',
+                  children: [
+                    jsxs('div', { className: 'dsh-backup-restore-field', children: [
+                      jsx('span', { className: 'dsh-backup-restore-label', children: t('backupRepo') }, 'repo-label'),
+                      jsx(SyncInput, { label: t('backupRepo'), value: state.repo, placeholder: t('backupRepoDesc'), disabled: !state.writable, onCommit: props.setBackupRepo }, 'repo-input'),
+                    ] }, 'repo-field'),
+                    jsxs('div', { className: 'dsh-backup-restore-field', children: [
+                      jsx('span', { className: 'dsh-backup-restore-label', children: 'Token' }, 'token-label'),
+                      jsx(SyncInput, { label: 'Token', type: 'password', value: state.token, placeholder: t('backupTokenPlaceholder'), disabled: !state.writable, onCommit: props.setBackupToken }, 'token-input'),
+                    ] }, 'token-field'),
+                    jsxs('div', { className: 'dsh-backup-restore-field', children: [
+                      jsx('span', { className: 'dsh-backup-restore-label', children: t('backupPassword') }, 'password-label'),
+                      jsx(SyncInput, { label: t('backupPassword'), type: 'password', value: state.password, placeholder: t('backupPasswordPlaceholder'), disabled: !state.writable, onCommit: props.setBackupPassword }, 'password-input'),
+                    ] }, 'password-field'),
+                    jsxs('div', { className: 'dsh-backup-restore-field', children: [
+                      jsx('span', { className: 'dsh-backup-restore-label', children: t('backupProxy') }, 'proxy-label'),
+                      jsx(SyncInput, { label: t('backupProxy'), value: state.proxy, placeholder: t('backupProxyPlaceholder'), disabled: !state.writable, onCommit: props.setBackupProxy, inputRef: proxyInputRef }, 'proxy-input'),
+                      jsx(Button, { variant: 'outline', size: 'sm', disabled: proxyTesting || !state.writable, onClick: runProxyTest, children: proxyTesting ? t('backupProxyTesting') : t('backupProxyTest') }, 'proxy-test'),
+                    ] }, 'proxy-field'),
+                  ],
+                }, 'fields'),
+                proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
+                cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
+                jsx('div', {
+                  className: 'dsh-backup-restore-actions',
+                  children: [
+                    jsx(Button, { variant: 'ghost', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('restore'), children: t('backupCloudRestore') }, 'cloud-restore'),
+                    jsx(Button, { variant: 'outline', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('upload'), children: t('backupCloudUpload') }, 'cloud-upload'),
+                  ],
+                }, 'cloud-actions'),
+              ],
+            }, 'sync-inline'),
           ],
         }, 'sync-body'),
       }, 'sync-disclosure'),
@@ -777,7 +832,7 @@ export function BackupPanel(props) {
         description: t('backupRetentionDesc'),
         control: jsx(SegmentedControl, {
           label: t('backupRetention'),
-          options: [3, 7, 14, 30].map(n => ({ value: n, label: String(n) })),
+          options: [3, 7, 14].map(n => ({ value: n, label: String(n) })),
           value: Number(state.retention) || 7,
           disabled: !state.writable,
           onChange: props.setRetention,

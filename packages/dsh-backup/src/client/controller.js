@@ -2,7 +2,7 @@ import { DirectCardController } from './form.js'
 import { MESSAGES } from './messages.js'
 import { BackupPanel } from './BackupPanel.jsx'
 import { BACKUP_CSS } from './styles.js'
-import { CONFIG_NS, NS, DEFAULT_REPO, DEFAULT_INTERVAL_HOURS, DEFAULT_AUTO_BACKUP_HOURS, DEFAULT_RETENTION, DEFAULT_PRESET } from './constants.js'
+import { NS, DEFAULT_REPO, DEFAULT_TOKEN, DEFAULT_PASSWORD, DEFAULT_PROXY, DEFAULT_AUTO_BACKUP_HOURS, DEFAULT_RETENTION, DEFAULT_PRESET } from './constants.js'
 
 /** 备份配置直写控制器：字段与动作都留在备份包内部。 */
 export class BackupCardController {
@@ -11,7 +11,9 @@ export class BackupCardController {
     this.card = new DirectCardController(scope, {
       enabled: { type: 'boolean', default: true },
       repo: { type: 'string', default: DEFAULT_REPO },
-      intervalHours: { type: 'number', default: DEFAULT_INTERVAL_HOURS },
+      token: { type: 'string', default: DEFAULT_TOKEN },
+      password: { type: 'string', default: DEFAULT_PASSWORD },
+      proxy: { type: 'string', default: DEFAULT_PROXY },
       autoBackupHours: { type: 'number', default: DEFAULT_AUTO_BACKUP_HOURS },
       retention: { type: 'number', default: DEFAULT_RETENTION },
       preset: { type: 'string', default: DEFAULT_PRESET },
@@ -20,7 +22,9 @@ export class BackupCardController {
   inject() {
     return this.card.inject('backupCard', {
       setBackupRepo: 'repo',
-      setBackupInterval: 'intervalHours',
+      setBackupToken: 'token',
+      setBackupPassword: 'password',
+      setBackupProxy: 'proxy',
       setAutoBackup: 'autoBackupHours',
       setRetention: 'retention',
       setBackupPreset: 'preset',
