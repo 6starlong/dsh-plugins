@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { buildMatcher, dshHome, describeChildren, scanTree, DEFAULT_PRESET } from './rules.js'
 import {
-  chooseTransport, createRelease, deleteRelease, describeTransport,
+  chooseTransport, createRelease, deleteRelease, deleteTag, describeTransport,
   downloadReleaseAsset, listReleases, measureDirect, measureProxy, pickBackups,
   planRetention, releaseTag, systemProxy, uploadReleaseAsset, validateRepo,
 } from './github.js'
@@ -41,6 +41,7 @@ const UPLOAD_ROUTE = '/api/starlong/dsh-backup/upload'
 const TEST_ROUTE = '/api/starlong/dsh-backup/test'
 const CLOUD_LIST_ROUTE = '/api/starlong/dsh-backup/cloud/list'
 const CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
+const CLOUD_UPLOAD_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/upload-status'
 const CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
 const UPLOAD_PREFIX = 'dsh-backup-upload-'
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
@@ -788,6 +789,9 @@ export function apply(ctx, config) {
       return { repo, token }
     }
 
+    /** 云端上传任务状态：只存进程内存，进程退出即清空；同时只允许一个任务。 */
+    let cloudUploadTask = null
+
     /** 列云端备份：按 Release 附件筛选，时间倒序返回，供恢复选择器展示。 */
     const onCloudList = async (request, response) => {
       const body = await readJsonBody(request) ?? {}
@@ -803,38 +807,71 @@ export function apply(ctx, config) {
       }
     }
 
-    /** 上传到云端：先按配置或测速结果选路，导出一份 zip 后建 Release 并流式上传附件。 */
+    /** 启动云端上传：立即返回，上传在后台进行；进度写入内存状态供状态路由查询。 */
     const onCloudUpload = async (request, response) => {
       const body = await readJsonBody(request) ?? {}
       const cfg = cloudGuard(request, response)
       if (cfg === null) return
-      const home = dshHome()
-      let transport = null
-      let releaseId = null
-      try {
-        transport = await chooseTransport(cloudProxy(body, section))
-        const preset = typeof body?.preset === 'string' && body.preset !== '' ? body.preset : String(unwrap(section.preset, '') ?? '')
-        const named = await loadNamed(home, preset)
-        const options = mergeOptions(body, named)
-        const backup = await createBackup(home, options, ctx, preset, null, cloudPassword(body, section))
-        const filePath = join(home, EXPORT_DIR, backup.name)
-        const release = await createRelease(transport, cfg.repo, cfg.token, releaseTag(backup.name), backup.name)
-        releaseId = release?.id ?? null
-        const asset = await uploadReleaseAsset(transport, cfg.repo, cfg.token, release.id, filePath, backup.name)
-        const releases = await listReleases(transport, cfg.repo, cfg.token)
-        const removed = planRetention(pickBackups(releases), unwrap(section.retention, 7))
-        for (const id of removed) await deleteRelease(transport, cfg.repo, cfg.token, id).catch(() => {})
-        await pruneBackups(home, unwrap(section.retention, 7))
-        sendJson(response, 200, {
-          ok: true, name: backup.name, bytes: backup.bytes,
-          releaseId: release.id, assetId: asset.assetId, removed: removed.length,
-          transport: describeTransport(transport),
-        })
-      } catch (error) {
-        if (transport !== null && releaseId !== null) await deleteRelease(transport, cfg.repo, cfg.token, releaseId).catch(() => {})
-        ctx.logger?.warn?.('[dsh-plugins] 云端上传失败：' + (error?.message || String(error)))
-        sendJson(response, 502, { ok: false, error: error?.message || String(error) })
+      if (cloudUploadTask && cloudUploadTask.status === 'running') {
+        return sendJson(response, 409, { ok: false, error: '已有上传任务进行中' })
       }
+      const home = dshHome()
+      const task = {
+        status: 'running', stage: 'select', sent: 0, size: 0,
+        result: null, error: '', startedAt: new Date().toISOString(), finishedAt: null,
+      }
+      cloudUploadTask = task
+      sendJson(response, 200, { ok: true, started: true })
+      void (async () => {
+        let transport = null
+        let releaseId = null
+        let createdTag = null
+        const update = patch => { if (cloudUploadTask === task) Object.assign(task, patch) }
+        try {
+          transport = await chooseTransport(cloudProxy(body, section))
+          const preset = typeof body?.preset === 'string' && body.preset !== '' ? body.preset : String(unwrap(section.preset, '') ?? '')
+          const named = await loadNamed(home, preset)
+          const options = mergeOptions(body, named)
+          update({ stage: 'pack' })
+          const backup = await createBackup(home, options, ctx, preset, null, cloudPassword(body, section))
+          const filePath = join(home, EXPORT_DIR, backup.name)
+          update({ stage: 'release' })
+          createdTag = releaseTag(backup.name)
+          const release = await createRelease(transport, cfg.repo, cfg.token, createdTag, backup.name)
+          releaseId = release?.id ?? null
+          update({ stage: 'upload', size: backup.bytes })
+          const asset = await uploadReleaseAsset(transport, cfg.repo, cfg.token, release.id, filePath, backup.name, (sent, size) => {
+            update({ sent, size })
+          })
+          update({ stage: 'prune' })
+          const releases = await listReleases(transport, cfg.repo, cfg.token)
+          const removed = planRetention(pickBackups(releases), unwrap(section.retention, 7))
+          for (const item of removed) {
+            await deleteRelease(transport, cfg.repo, cfg.token, item.releaseId).catch(() => {})
+            if (item.tag) await deleteTag(transport, cfg.repo, cfg.token, item.tag).catch(() => {})
+          }
+          await pruneBackups(home, unwrap(section.retention, 7))
+          update({ status: 'success', stage: 'done', sent: backup.bytes, result: {
+            ok: true, name: backup.name, bytes: backup.bytes,
+            releaseId: release.id, assetId: asset.assetId, removed: removed.length,
+            transport: describeTransport(transport),
+          }, finishedAt: new Date().toISOString() })
+        } catch (error) {
+          if (transport !== null && releaseId !== null) await deleteRelease(transport, cfg.repo, cfg.token, releaseId).catch(() => {})
+          if (transport !== null && createdTag !== null) await deleteTag(transport, cfg.repo, cfg.token, createdTag).catch(() => {})
+          ctx.logger?.warn?.('[dsh-plugins] 云端上传失败：' + (error?.message || String(error)))
+          update({ status: 'failed', error: error?.message || String(error), finishedAt: new Date().toISOString() })
+        }
+      })()
+    }
+
+    /** 查询云端上传状态：前端轮询用；只读内存，不检查仓库配置（上传中改配置不影响查看进度）。 */
+    const onCloudUploadStatus = async (request, response) => {
+      if (rejectByConnection(ctx, request, response)) return
+      if (!isTrustedExport(request)) return sendJson(response, 403, { ok: false, error: 'forbidden' })
+      const task = cloudUploadTask
+      if (!task) return sendJson(response, 200, { ok: true, state: 'idle' })
+      sendJson(response, 200, { ok: true, state: task.status, task: { ...task } })
     }
 
     /** 从云端恢复：下载选中附件到临时 zip，校验后走本地增量还原，结束即删。 */
@@ -1015,6 +1052,7 @@ export function apply(ctx, config) {
       webServer.register({ kind: 'exact', path: TEST_ROUTE, handler: onTest }),
       webServer.register({ kind: 'exact', path: CLOUD_LIST_ROUTE, handler: onCloudList }),
       webServer.register({ kind: 'exact', path: CLOUD_UPLOAD_ROUTE, handler: onCloudUpload }),
+      webServer.register({ kind: 'exact', path: CLOUD_UPLOAD_STATUS_ROUTE, handler: onCloudUploadStatus }),
       webServer.register({ kind: 'exact', path: CLOUD_RESTORE_ROUTE, handler: onCloudRestore }),
     ]
     return () => {

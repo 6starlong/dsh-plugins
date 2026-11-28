@@ -7,7 +7,7 @@ import { SettingRow } from './components/SettingRow.jsx'
 import { RestoreOverlay } from './components/RestoreOverlay.jsx'
 import { CloudPicker } from './components/CloudPicker.jsx'
 import { DisclosureRow } from './components/DisclosureRow.jsx'
-import { BACKUP_EXPORT_ROUTE, BACKUP_TOKEN_HEADER, BACKUP_TREE_ROUTE, BACKUP_PRESET_ROUTE, BACKUP_REVEAL_ROUTE, BACKUP_VERSIONS_ROUTE, BACKUP_VERIFY_ROUTE, BACKUP_RESTORE_STREAM_ROUTE, BACKUP_UPLOAD_ROUTE, BACKUP_TEST_ROUTE, BACKUP_CLOUD_LIST_ROUTE, BACKUP_CLOUD_UPLOAD_ROUTE, BACKUP_CLOUD_RESTORE_ROUTE, resolveApiUrl } from './api.js'
+import { BACKUP_EXPORT_ROUTE, BACKUP_TOKEN_HEADER, BACKUP_TREE_ROUTE, BACKUP_PRESET_ROUTE, BACKUP_REVEAL_ROUTE, BACKUP_VERSIONS_ROUTE, BACKUP_VERIFY_ROUTE, BACKUP_RESTORE_STREAM_ROUTE, BACKUP_UPLOAD_ROUTE, BACKUP_TEST_ROUTE, BACKUP_CLOUD_LIST_ROUTE, BACKUP_CLOUD_UPLOAD_ROUTE, BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, BACKUP_CLOUD_RESTORE_ROUTE, resolveApiUrl } from './api.js'
 import { SegmentedControl } from './components/SegmentedControl.jsx'
 
 /** 体积显示：保留一位小数，避免长数字撑破布局。 */
@@ -80,7 +80,7 @@ export function BackupPanel(props) {
   const [versions, setVersions] = useState({ count: 0, latest: null })
   const [error, setError] = useState(null)
   const [sectionOpen, setSectionOpen] = useState({})
-  const [cloudUploading, setCloudUploading] = useState(false)
+  const [cloudTask, setCloudTask] = useState(null)
   const [cloudRestoring, setCloudRestoring] = useState(false)
   const [cloudError, setCloudError] = useState('')
   const [proxyTesting, setProxyTesting] = useState(false)
@@ -91,12 +91,26 @@ export function BackupPanel(props) {
   const [cloudSelected, setCloudSelected] = useState(null)
   const [cloudNotice, setCloudNotice] = useState('')
   const proxyInputRef = useRef(null)
+  const cloudUploading = cloudTask?.status === 'running'
   const cloudBusy = cloudUploading || cloudRestoring
   const currentProxy = () => proxyInputRef.current?.value?.trim() || ''
   const cloudTransportLabel = info => {
     const via = info?.mode === 'proxy' ? t('backupCloudViaProxy') : t('backupCloudViaDirect')
     const fmt = ms => ms == null ? '—' : ms + 'ms'
     return t('backupCloudTransport').replace('{mode}', via).replace('{direct}', fmt(info?.directMs)).replace('{proxy}', fmt(info?.proxyMs))
+  }
+  const cloudStageText = () => {
+    const task = cloudTask
+    if (!task) return ''
+    if (task.status === 'success') {
+      const result = task.result || {}
+      const extra = Number(result.removed) > 0 ? t('backupCloudPruned').replace('{count}', String(result.removed)) : ''
+      return t('backupCloudUploaded').replace('{name}', result.name || '').replace('{size}', formatBytes(result.bytes || 0)) + extra
+    }
+    if (task.status === 'failed') return t('backupCloudUploadFailed') + (task.error || '')
+    const stage = String(task.stage || 'select')
+    if (stage === 'upload' && task.size > 0) return t('backupCloudStageUpload').replace('{size}', Math.min(100, Math.round(task.sent / task.size * 100)) + '%')
+    return t('backupCloudStage' + stage.charAt(0).toUpperCase() + stage.slice(1))
   }
   const loadCloudList = async () => {
     setCloudLoading(true)
@@ -146,15 +160,13 @@ export function BackupPanel(props) {
       setCloudError(t('backupCloudNeedConfig'))
       return
     }
-    setCloudUploading(true)
     try {
       const data = await request(BACKUP_CLOUD_UPLOAD_ROUTE, { proxy: currentProxy() })
-      const extra = Number(data.removed) > 0 ? t('backupCloudPruned').replace('{count}', String(data.removed)) : ''
-      setCloudNotice(t('backupCloudUploaded').replace('{name}', data.name).replace('{size}', formatBytes(data.bytes)) + extra + ' · ' + cloudTransportLabel(data.transport))
+      if (!data?.started) throw new Error(t('backupCloudUploadFailed'))
+      setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '' })
+      void pollCloudTask()
     } catch (e) {
       setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
-    } finally {
-      setCloudUploading(false)
     }
   }
   const runProxyTest = async () => {
@@ -223,6 +235,13 @@ export function BackupPanel(props) {
     }
     return data
   }
+  const pollCloudTask = async () => {
+    try {
+      const data = await request(BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, {})
+      const task = data?.state === 'idle' ? null : (data?.task || null)
+      setCloudTask(prev => JSON.stringify(prev) === JSON.stringify(task) ? prev : task)
+    } catch { /* 状态查询失败时保留上一次状态 */ }
+  }
   const uploadFile = async file => {
     const res = await fetch(resolveApiUrl(BACKUP_UPLOAD_ROUTE), {
       method: 'POST',
@@ -280,6 +299,11 @@ export function BackupPanel(props) {
     } catch { /* 版本概览失败不影响设置页 */ }
   }
   useEffect(() => { void loadVersions() }, [])
+  useEffect(() => {
+    void pollCloudTask()
+    const timer = setInterval(() => void pollCloudTask(), 2000)
+    return () => clearInterval(timer)
+  }, [])
   // 原生文件选择器选 zip；会话内 pathFor 拿不到真实路径，保留 File 供上传字节。
   const pickRestoreFile = event => {
     const input = event?.target
@@ -633,6 +657,8 @@ export function BackupPanel(props) {
                 }, 'fields'),
                 proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
                 cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
+                cloudTask && cloudTask.status === 'running' ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudStageText() + ' · ' + t('backupCloudStageHint') }, 'cloud-stage') : null,
+                cloudTask && cloudTask.status !== 'running' ? jsx('p', { className: cloudTask.status === 'failed' ? 'dsh-backup-restore-error' : 'dsh-backup-restore-hint', role: cloudTask.status === 'failed' ? 'alert' : 'status', children: cloudStageText() }, 'cloud-result') : null,
                 !cloudPickerOpen && cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
                 jsx('div', {
                   className: 'dsh-backup-restore-actions',

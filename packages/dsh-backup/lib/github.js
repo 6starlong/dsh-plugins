@@ -15,6 +15,7 @@ const UPLOAD_HOST = 'uploads.github.com'
 const TAG_PREFIX = 'dsh-backup_'
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const ZIP_PATTERN = /^dsh-backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$/
+const TAG_PATTERN = /^dsh-backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/
 const PROBE_TIMEOUT_MS = 8000
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000
 const USER_AGENT = 'dsh-backup'
@@ -271,8 +272,13 @@ export function deleteRelease(transport, repo, token, releaseId) {
   return githubApi(transport, repo, token, '/releases/' + releaseId, 'DELETE')
 }
 
+/** 删 Release 不会删 Git tag，需单独删除，避免每次备份残留一个 tag。 */
+export function deleteTag(transport, repo, token, tag) {
+  return githubApi(transport, repo, token, '/git/refs/tags/' + encodeURIComponent(tag), 'DELETE')
+}
+
 /** 附件上传用文件流，避免 200MB 级备份整包进内存。 */
-export async function uploadReleaseAsset(transport, repo, token, releaseId, filePath, name) {
+export async function uploadReleaseAsset(transport, repo, token, releaseId, filePath, name, onProgress) {
   const size = (await stat(filePath)).size
   const path = '/repos/' + repo + '/releases/' + releaseId + '/assets?name=' + encodeURIComponent(name)
   const headers = {
@@ -292,6 +298,15 @@ export async function uploadReleaseAsset(transport, repo, token, releaseId, file
     req.on('timeout', () => { req.destroy(new Error('request timeout')) })
     req.on('error', reject)
     const source = createReadStream(filePath)
+    let sent = 0
+    let lastPercent = -1
+    if (typeof onProgress === 'function') {
+      source.on('data', chunk => {
+        sent += chunk.length
+        const percent = Math.floor(sent / size * 100)
+        if (percent !== lastPercent) { lastPercent = percent; onProgress(sent, size) }
+      })
+    }
     source.on('error', error => { req.destroy(); reject(error) })
     source.pipe(req)
   })
@@ -342,7 +357,7 @@ export function pickBackups(releases) {
   const list = Array.isArray(releases) ? releases : []
   const items = []
   for (const release of list) {
-    if (!release || typeof release.tag_name !== 'string' || !release.tag_name.startsWith(TAG_PREFIX)) continue
+    if (!release || typeof release.tag_name !== 'string' || !TAG_PATTERN.test(release.tag_name)) continue
     const assets = Array.isArray(release.assets) ? release.assets : []
     for (const asset of assets) {
       if (!asset || typeof asset.name !== 'string' || !ZIP_PATTERN.test(asset.name)) continue
@@ -364,5 +379,5 @@ export function pickBackups(releases) {
 /** 超出保留份数的旧 Release，最少留 3 份最多留 14 份。 */
 export function planRetention(items, keepRaw) {
   const keep = Math.max(3, Math.min(14, Math.round(Number(keepRaw) || 7)))
-  return items.slice(keep).map(item => item.releaseId)
+  return items.slice(keep)
 }

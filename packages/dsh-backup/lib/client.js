@@ -186,15 +186,20 @@ window.__ModuleLoader__.load({
         backupConfigure: '配置',
         backupTokenPlaceholder: 'GitHub 个人访问令牌（PAT），需仓库读写权限，用于 Release 上传与下载',
         backupProxy: '代理',
-        backupProxyPlaceholder: '留空跟随系统代理设置，如 http://host:port',
+        backupProxyPlaceholder: '留空自动选最快线路，如 http://host:port',
         backupCloudUpload: '上传到云端',
         backupCloudRestore: '从云端恢复',
         backupCloudList: '云端备份',
         backupCloudEmpty: '云端暂无备份',
         backupCloudLoading: '读取云端备份…',
         backupCloudReload: '刷新',
-        backupCloudUploading: '上传中…',
+        backupCloudStageSelect: '正在选择线路…',
+        backupCloudStagePack: '正在打包备份…',
+        backupCloudStageRelease: '正在创建 Release…',
+        backupCloudStageUpload: '正在上传 {size}…',
+        backupCloudStagePrune: '正在清理旧备份…',
         backupCloudUploaded: '已上传 {name}（{size}）',
+        backupCloudUploadFailed: '云端上传失败：',
         backupCloudRestoring: '恢复中…',
         backupCloudRestored: '云端备份已还原',
         backupCloudSelect: '选择',
@@ -207,6 +212,7 @@ window.__ModuleLoader__.load({
         backupCloudPruned: '，清理 {count} 份旧备份',
         backupCloudNeedConfig: '请先配置目标仓库与令牌',
         backupCloudBadRepo: '仓库地址格式应为 owner/repo',
+        backupCloudStageHint: '上传在后台继续，可随时回来查看进度',
         backupCloudSummary: '新增 {added} 个文件，覆盖 {overwritten} 个',
         backupProxyTest: '测试',
         backupProxyTesting: '测试中…',
@@ -549,6 +555,7 @@ window.__ModuleLoader__.load({
     const BACKUP_TEST_ROUTE = '/api/starlong/dsh-backup/test'
     const BACKUP_CLOUD_LIST_ROUTE = '/api/starlong/dsh-backup/cloud/list'
     const BACKUP_CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
+    const BACKUP_CLOUD_UPLOAD_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/upload-status'
     const BACKUP_CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
 
     /** 把根绝对路径端点挂到页面 base 下，兼容带路径前缀的反向代理。 */
@@ -669,7 +676,7 @@ window.__ModuleLoader__.load({
       const [versions, setVersions] = useState({ count: 0, latest: null })
       const [error, setError] = useState(null)
       const [sectionOpen, setSectionOpen] = useState({})
-      const [cloudUploading, setCloudUploading] = useState(false)
+      const [cloudTask, setCloudTask] = useState(null)
       const [cloudRestoring, setCloudRestoring] = useState(false)
       const [cloudError, setCloudError] = useState('')
       const [proxyTesting, setProxyTesting] = useState(false)
@@ -680,12 +687,26 @@ window.__ModuleLoader__.load({
       const [cloudSelected, setCloudSelected] = useState(null)
       const [cloudNotice, setCloudNotice] = useState('')
       const proxyInputRef = useRef(null)
+      const cloudUploading = cloudTask?.status === 'running'
       const cloudBusy = cloudUploading || cloudRestoring
       const currentProxy = () => proxyInputRef.current?.value?.trim() || ''
       const cloudTransportLabel = info => {
         const via = info?.mode === 'proxy' ? t('backupCloudViaProxy') : t('backupCloudViaDirect')
         const fmt = ms => ms == null ? '—' : ms + 'ms'
         return t('backupCloudTransport').replace('{mode}', via).replace('{direct}', fmt(info?.directMs)).replace('{proxy}', fmt(info?.proxyMs))
+      }
+      const cloudStageText = () => {
+        const task = cloudTask
+        if (!task) return ''
+        if (task.status === 'success') {
+          const result = task.result || {}
+          const extra = Number(result.removed) > 0 ? t('backupCloudPruned').replace('{count}', String(result.removed)) : ''
+          return t('backupCloudUploaded').replace('{name}', result.name || '').replace('{size}', formatBytes(result.bytes || 0)) + extra
+        }
+        if (task.status === 'failed') return t('backupCloudUploadFailed') + (task.error || '')
+        const stage = String(task.stage || 'select')
+        if (stage === 'upload' && task.size > 0) return t('backupCloudStageUpload').replace('{size}', Math.min(100, Math.round(task.sent / task.size * 100)) + '%')
+        return t('backupCloudStage' + stage.charAt(0).toUpperCase() + stage.slice(1))
       }
       const loadCloudList = async () => {
         setCloudLoading(true)
@@ -735,15 +756,13 @@ window.__ModuleLoader__.load({
           setCloudError(t('backupCloudNeedConfig'))
           return
         }
-        setCloudUploading(true)
         try {
           const data = await request(BACKUP_CLOUD_UPLOAD_ROUTE, { proxy: currentProxy() })
-          const extra = Number(data.removed) > 0 ? t('backupCloudPruned').replace('{count}', String(data.removed)) : ''
-          setCloudNotice(t('backupCloudUploaded').replace('{name}', data.name).replace('{size}', formatBytes(data.bytes)) + extra + ' · ' + cloudTransportLabel(data.transport))
+          if (!data?.started) throw new Error(t('backupCloudUploadFailed'))
+          setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '' })
+          void pollCloudTask()
         } catch (e) {
           setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
-        } finally {
-          setCloudUploading(false)
         }
       }
       const runProxyTest = async () => {
@@ -812,6 +831,13 @@ window.__ModuleLoader__.load({
         }
         return data
       }
+      const pollCloudTask = async () => {
+        try {
+          const data = await request(BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, {})
+          const task = data?.state === 'idle' ? null : (data?.task || null)
+          setCloudTask(prev => JSON.stringify(prev) === JSON.stringify(task) ? prev : task)
+        } catch { /* 状态查询失败时保留上一次状态 */ }
+      }
       const uploadFile = async file => {
         const res = await fetch(resolveApiUrl(BACKUP_UPLOAD_ROUTE), {
           method: 'POST',
@@ -869,6 +895,11 @@ window.__ModuleLoader__.load({
         } catch { /* 版本概览失败不影响设置页 */ }
       }
       useEffect(() => { void loadVersions() }, [])
+      useEffect(() => {
+        void pollCloudTask()
+        const timer = setInterval(() => void pollCloudTask(), 2000)
+        return () => clearInterval(timer)
+      }, [])
       // 原生文件选择器选 zip；会话内 pathFor 拿不到真实路径，保留 File 供上传字节。
       const pickRestoreFile = event => {
         const input = event?.target
@@ -1222,6 +1253,8 @@ window.__ModuleLoader__.load({
                     }, 'fields'),
                     proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
                     cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
+                    cloudTask && cloudTask.status === 'running' ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudStageText() + ' · ' + t('backupCloudStageHint') }, 'cloud-stage') : null,
+                    cloudTask && cloudTask.status !== 'running' ? jsx('p', { className: cloudTask.status === 'failed' ? 'dsh-backup-restore-error' : 'dsh-backup-restore-hint', role: cloudTask.status === 'failed' ? 'alert' : 'status', children: cloudStageText() }, 'cloud-result') : null,
                     !cloudPickerOpen && cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
                     jsx('div', {
                       className: 'dsh-backup-restore-actions',

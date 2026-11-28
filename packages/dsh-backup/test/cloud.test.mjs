@@ -8,6 +8,7 @@ import { apply } from '../lib/index.js'
 
 const CLOUD_LIST = '/api/starlong/dsh-backup/cloud/list'
 const CLOUD_UPLOAD = '/api/starlong/dsh-backup/cloud/upload'
+const CLOUD_UPLOAD_STATUS = '/api/starlong/dsh-backup/cloud/upload-status'
 const CLOUD_RESTORE = '/api/starlong/dsh-backup/cloud/restore'
 
 function setup(config = {}) {
@@ -60,14 +61,15 @@ describe('GitHub Release 纯函数', () => {
       { id: 1, tag_name: 'v1', assets: [{ id: 9, name: 'dsh-backup_2026-11-28_08-30-00.zip', size: 100 }] },
       { id: 2, tag_name: 'dsh-backup_2026-11-27_08-30-00', created_at: '2026-11-27T00:00:00Z', assets: [{ id: 8, name: 'other.txt', size: 1 }, { id: 7, name: 'dsh-backup_2026-11-27_08-30-00.zip', size: 200 }] },
       { id: 3, tag_name: 'dsh-backup_2026-11-29_08-30-00', created_at: '2026-11-29T00:00:00Z', assets: [{ id: 6, name: 'dsh-backup_2026-11-29_08-30-00.zip', size: 300 }] },
+      { id: 4, tag_name: 'dsh-backup_other-notes', created_at: '2026-11-30T00:00:00Z', assets: [{ id: 5, name: 'dsh-backup_2026-11-30_08-30-00.zip', size: 400 }] },
     ])
     expect(items.map(item => item.assetId)).toEqual([6, 7])
     expect(items[0].size).toBe(300)
   })
   it('保留份数下限 3 上限 14', () => {
     const list = Array.from({ length: 20 }, (_, index) => ({ releaseId: index }))
-    expect(planRetention(list, 1)).toEqual(list.slice(3).map(item => item.releaseId))
-    expect(planRetention(list, 99)).toEqual(list.slice(14).map(item => item.releaseId))
+    expect(planRetention(list, 1)).toEqual(list.slice(3))
+    expect(planRetention(list, 99)).toEqual(list.slice(14))
     expect(planRetention(list.slice(0, 3), 7)).toEqual([])
   })
   it('决策结果不含代理地址与凭据', () => {
@@ -104,10 +106,10 @@ describe('代理决策', () => {
 })
 
 describe('云端路由', () => {
-  it('注册十四个路由', () => {
+  it('注册十五个路由', () => {
     const { handlers, cleanup } = setup()
-    expect(Object.keys(handlers).length).toBe(14)
-    for (const route of [CLOUD_LIST, CLOUD_UPLOAD, CLOUD_RESTORE]) expect(typeof handlers[route]).toBe('function')
+    expect(Object.keys(handlers).length).toBe(15)
+    for (const route of [CLOUD_LIST, CLOUD_UPLOAD, CLOUD_UPLOAD_STATUS, CLOUD_RESTORE]) expect(typeof handlers[route]).toBe('function')
     cleanup()
   })
   it('缺配置直接拒绝，不发网络请求', async () => {
