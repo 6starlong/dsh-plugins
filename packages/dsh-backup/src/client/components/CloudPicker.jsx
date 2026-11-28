@@ -2,7 +2,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /** 云端恢复选择器：列出远端备份，选中后交给服务端还原流程。 */
-export function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes, formatTime }) {
+export function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes }) {
   if (!open) return null
   const list = Array.isArray(items) ? items : []
   return jsxs('div', {
@@ -13,7 +13,7 @@ export function CloudPicker({ t, open, items, loading, error, selected, onSelect
         jsx(Button, { variant: 'ghost', size: 'sm', disabled: loading || busy, onClick: onReload, children: t('backupCloudReload') }, 'reload'),
       ] }, 'head'),
       loading
-        ? jsx('p', { className: 'dsh-backup-cloud-empty', children: t('backupCloudLoading') }, 'loading')
+        ? jsxs('div', { className: 'dsh-backup-tree-skeleton', role: 'status', 'aria-label': t('backupCloudLoading'), children: [70].map((w, i) => jsxs('div', { className: 'dsh-backup-tree-skeleton-row', children: [jsx('span', { className: 'dsh-backup-tree-skeleton-icon' }, 'icon'), jsx('span', { className: 'dsh-backup-tree-skeleton-line', style: { width: w + '%' } }, 'line')] }, 'sk-' + i)) }, 'skeleton')
         : list.length === 0
           ? jsx('p', { className: 'dsh-backup-cloud-empty', children: t('backupCloudEmpty') }, 'empty')
           : jsx('ul', { className: 'dsh-backup-cloud-list', children: list.map(item => jsx('li', {
@@ -23,7 +23,7 @@ export function CloudPicker({ t, open, items, loading, error, selected, onSelect
                 onClick: () => onSelect(item.assetId),
                 children: [
                   jsx('span', { className: 'dsh-backup-cloud-name', children: item.name }, 'name'),
-                  jsx('span', { className: 'dsh-backup-cloud-meta', children: (formatTime(item.createdAt) || item.name.slice(0, -4)) + ' · ' + formatBytes(item.size) }, 'meta'),
+                  jsx('span', { className: 'dsh-backup-cloud-meta', children: formatBytes(item.size) }, 'meta'),
                 ],
               }, 'pick'),
             }, 'item-' + item.assetId)) }, 'list'),

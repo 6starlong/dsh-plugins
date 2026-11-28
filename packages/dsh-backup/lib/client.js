@@ -206,9 +206,6 @@ window.__ModuleLoader__.load({
         backupCloudConfirm: '恢复选中备份',
         backupCloudCancel: '取消',
         backupCloudTime: '备份时间',
-        backupCloudViaDirect: '直连',
-        backupCloudViaProxy: '代理',
-        backupCloudTransport: '走{mode}（直连 {direct} / 代理 {proxy}）',
         backupCloudPruned: '，清理 {count} 份旧备份',
         backupCloudNeedConfig: '请先配置目标仓库与令牌',
         backupCloudBadRepo: '仓库地址格式应为 owner/repo',
@@ -469,7 +466,7 @@ window.__ModuleLoader__.load({
 
 
     /** 云端恢复选择器：列出远端备份，选中后交给服务端还原流程。 */
-    function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes, formatTime }) {
+    function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes }) {
       if (!open) return null
       const list = Array.isArray(items) ? items : []
       return jsxs('div', {
@@ -480,7 +477,7 @@ window.__ModuleLoader__.load({
             jsx(Button, { variant: 'ghost', size: 'sm', disabled: loading || busy, onClick: onReload, children: t('backupCloudReload') }, 'reload'),
           ] }, 'head'),
           loading
-            ? jsx('p', { className: 'dsh-backup-cloud-empty', children: t('backupCloudLoading') }, 'loading')
+            ? jsxs('div', { className: 'dsh-backup-tree-skeleton', role: 'status', 'aria-label': t('backupCloudLoading'), children: [70].map((w, i) => jsxs('div', { className: 'dsh-backup-tree-skeleton-row', children: [jsx('span', { className: 'dsh-backup-tree-skeleton-icon' }, 'icon'), jsx('span', { className: 'dsh-backup-tree-skeleton-line', style: { width: w + '%' } }, 'line')] }, 'sk-' + i)) }, 'skeleton')
             : list.length === 0
               ? jsx('p', { className: 'dsh-backup-cloud-empty', children: t('backupCloudEmpty') }, 'empty')
               : jsx('ul', { className: 'dsh-backup-cloud-list', children: list.map(item => jsx('li', {
@@ -490,7 +487,7 @@ window.__ModuleLoader__.load({
                     onClick: () => onSelect(item.assetId),
                     children: [
                       jsx('span', { className: 'dsh-backup-cloud-name', children: item.name }, 'name'),
-                      jsx('span', { className: 'dsh-backup-cloud-meta', children: (formatTime(item.createdAt) || item.name.slice(0, -4)) + ' · ' + formatBytes(item.size) }, 'meta'),
+                      jsx('span', { className: 'dsh-backup-cloud-meta', children: formatBytes(item.size) }, 'meta'),
                     ],
                   }, 'pick'),
                 }, 'item-' + item.assetId)) }, 'list'),
@@ -690,11 +687,6 @@ window.__ModuleLoader__.load({
       const cloudUploading = cloudTask?.status === 'running'
       const cloudBusy = cloudUploading || cloudRestoring
       const currentProxy = () => proxyInputRef.current?.value?.trim() || ''
-      const cloudTransportLabel = info => {
-        const via = info?.mode === 'proxy' ? t('backupCloudViaProxy') : t('backupCloudViaDirect')
-        const fmt = ms => ms == null ? '—' : ms + 'ms'
-        return t('backupCloudTransport').replace('{mode}', via).replace('{direct}', fmt(info?.directMs)).replace('{proxy}', fmt(info?.proxyMs))
-      }
       const cloudStageText = () => {
         const task = cloudTask
         if (!task) return ''
@@ -716,7 +708,6 @@ window.__ModuleLoader__.load({
           const data = await request(BACKUP_CLOUD_LIST_ROUTE, { proxy: currentProxy() })
           setCloudItems(data.items || [])
           setCloudSelected(null)
-          setCloudNotice(cloudTransportLabel(data.transport))
         } catch (e) {
           setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
           setCloudItems([])
@@ -1268,7 +1259,7 @@ window.__ModuleLoader__.load({
                       error: cloudError, selected: cloudSelected, busy: cloudBusy,
                       onSelect: setCloudSelected, onConfirm: runCloudRestore,
                       onClose: () => setCloudPickerOpen(false), onReload: loadCloudList,
-                      formatBytes, formatTime: formatBackupTime,
+                      formatBytes,
                     }, 'cloud-picker') : null,
                   ],
                 }, 'sync-inline'),

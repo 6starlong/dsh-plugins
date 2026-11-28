@@ -94,11 +94,6 @@ export function BackupPanel(props) {
   const cloudUploading = cloudTask?.status === 'running'
   const cloudBusy = cloudUploading || cloudRestoring
   const currentProxy = () => proxyInputRef.current?.value?.trim() || ''
-  const cloudTransportLabel = info => {
-    const via = info?.mode === 'proxy' ? t('backupCloudViaProxy') : t('backupCloudViaDirect')
-    const fmt = ms => ms == null ? '—' : ms + 'ms'
-    return t('backupCloudTransport').replace('{mode}', via).replace('{direct}', fmt(info?.directMs)).replace('{proxy}', fmt(info?.proxyMs))
-  }
   const cloudStageText = () => {
     const task = cloudTask
     if (!task) return ''
@@ -120,7 +115,6 @@ export function BackupPanel(props) {
       const data = await request(BACKUP_CLOUD_LIST_ROUTE, { proxy: currentProxy() })
       setCloudItems(data.items || [])
       setCloudSelected(null)
-      setCloudNotice(cloudTransportLabel(data.transport))
     } catch (e) {
       setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
       setCloudItems([])
@@ -672,7 +666,7 @@ export function BackupPanel(props) {
                   error: cloudError, selected: cloudSelected, busy: cloudBusy,
                   onSelect: setCloudSelected, onConfirm: runCloudRestore,
                   onClose: () => setCloudPickerOpen(false), onReload: loadCloudList,
-                  formatBytes, formatTime: formatBackupTime,
+                  formatBytes,
                 }, 'cloud-picker') : null,
               ],
             }, 'sync-inline'),
