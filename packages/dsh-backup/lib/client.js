@@ -201,6 +201,7 @@ window.__ModuleLoader__.load({
         backupCloudUploaded: '已上传 {name}（{size}）',
         backupCloudUploadFailed: '云端上传失败：',
         backupCloudRestoring: '恢复中…',
+        backupCloudUploading: '上传中…',
         backupCloudRestored: '云端备份已还原',
         backupCloudSelect: '选择',
         backupCloudConfirm: '恢复选中备份',

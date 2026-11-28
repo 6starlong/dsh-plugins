@@ -626,6 +626,18 @@ function safeRel(value) {
 export function apply(ctx, config) {
   const section = readSection(config)
   if (unwrap(section.enabled, true) === false) return
+
+  // 启动清扫：清掉上次进程异常退出遗留的临时包
+  void (async () => {
+    try {
+      for (const name of await readdir(tmpdir())) {
+        if (name.startsWith(UPLOAD_PREFIX) && name.endsWith('.zip')) {
+          await unlink(join(tmpdir(), name)).catch(() => {})
+        }
+      }
+    } catch {}
+  })()
+
   ctx.effect(() => {
     let webServer
     try { webServer = ctx.get?.('webServer') ?? ctx.webServer } catch { webServer = undefined }
@@ -792,6 +804,9 @@ export function apply(ctx, config) {
     /** 云端上传任务状态：只存进程内存，进程退出即清空；同时只允许一个任务。 */
     let cloudUploadTask = null
 
+    /** 云端恢复下载缓存：只留一份，与 assetId 绑定；失败保留供重试，成功或换包即删。 */
+    let cloudRestoreCache = null
+
     /** 列云端备份：按 Release 附件筛选，时间倒序返回，供恢复选择器展示。 */
     const onCloudList = async (request, response) => {
       const body = await readJsonBody(request) ?? {}
@@ -874,7 +889,7 @@ export function apply(ctx, config) {
       sendJson(response, 200, { ok: true, state: task.status, task: { ...task } })
     }
 
-    /** 从云端恢复：下载选中附件到临时 zip，校验后走本地增量还原，结束即删。 */
+    /** 从云端恢复：下载选中附件到临时 zip，校验后走本地增量还原；成功即删，失败保留供重试。 */
     const onCloudRestore = async (request, response) => {
       const body = await readJsonBody(request) ?? {}
       const cfg = cloudGuard(request, response)
@@ -884,22 +899,37 @@ export function apply(ctx, config) {
         return sendJson(response, 400, { ok: false, error: 'bad assetId' })
       }
       const home = dshHome()
-      const tmp = join(tmpdir(), UPLOAD_PREFIX + randomUUID() + '.zip')
+      const reuse = cloudRestoreCache !== null && cloudRestoreCache.assetId === assetId
+      const tmp = reuse ? cloudRestoreCache.path : join(tmpdir(), UPLOAD_PREFIX + randomUUID() + '.zip')
       let payload, status
+      let cacheValid = false
       try {
-        const transport = await chooseTransport(cloudProxy(body, section))
-        const releases = await listReleases(transport, cfg.repo, cfg.token)
-        if (!pickBackups(releases).some(item => item.assetId === assetId)) throw new Error('云端备份不存在')
-        await downloadReleaseAsset(transport, cfg.repo, cfg.token, assetId, tmp)
+        if (!reuse) {
+          // 换包：先删旧缓存，避免多份大包堆积
+          if (cloudRestoreCache !== null) {
+            await unlink(cloudRestoreCache.path).catch(() => {})
+            cloudRestoreCache = null
+          }
+          const transport = await chooseTransport(cloudProxy(body, section))
+          const releases = await listReleases(transport, cfg.repo, cfg.token)
+          if (!pickBackups(releases).some(item => item.assetId === assetId)) throw new Error('云端备份不存在')
+          await downloadReleaseAsset(transport, cfg.repo, cfg.token, assetId, tmp)
+        }
+        cacheValid = true
         payload = await restoreBackup(tmp, home, body?.dryRun === true, undefined, ctx, cloudPassword(body, section))
         status = payload.ok ? 200 : 409
+        if (payload.ok) {
+          await unlink(tmp).catch(() => {})
+          cloudRestoreCache = null
+          cacheValid = false
+        }
       } catch (error) {
         ctx.logger?.warn?.('[dsh-plugins] 云端恢复失败：' + (error?.message || String(error)))
         status = 502
         payload = { ok: false, error: error?.message || String(error) }
-      } finally {
-        await unlink(tmp).catch(() => {})
       }
+      if (cacheValid) cloudRestoreCache = { assetId, path: tmp }
+      else await unlink(tmp).catch(() => {})
       sendJson(response, status, payload)
     }
 

@@ -367,12 +367,12 @@ export function pickBackups(releases) {
         assetId: asset.id,
         name: asset.name,
         size: Number(asset.size) || 0,
-        createdAt: release.created_at || null,
         publishedAt: release.published_at || null,
       })
     }
   }
-  items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || b.name.localeCompare(a.name))
+  const stamp = item => String(item.publishedAt || '') || String(item.name || '').replace(/\.zip$/, '').replace(/^dsh-backup_/, '')
+  items.sort((a, b) => stamp(b).localeCompare(stamp(a)) || String(b.name || '').localeCompare(String(a.name || '')))
   return items
 }
 

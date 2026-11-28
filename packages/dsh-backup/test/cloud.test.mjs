@@ -59,12 +59,22 @@ describe('GitHub Release 纯函数', () => {
   it('只挑本模块附件并按时间倒序', () => {
     const items = pickBackups([
       { id: 1, tag_name: 'v1', assets: [{ id: 9, name: 'dsh-backup_2026-11-28_08-30-00.zip', size: 100 }] },
-      { id: 2, tag_name: 'dsh-backup_2026-11-27_08-30-00', created_at: '2026-11-27T00:00:00Z', assets: [{ id: 8, name: 'other.txt', size: 1 }, { id: 7, name: 'dsh-backup_2026-11-27_08-30-00.zip', size: 200 }] },
-      { id: 3, tag_name: 'dsh-backup_2026-11-29_08-30-00', created_at: '2026-11-29T00:00:00Z', assets: [{ id: 6, name: 'dsh-backup_2026-11-29_08-30-00.zip', size: 300 }] },
-      { id: 4, tag_name: 'dsh-backup_other-notes', created_at: '2026-11-30T00:00:00Z', assets: [{ id: 5, name: 'dsh-backup_2026-11-30_08-30-00.zip', size: 400 }] },
+      { id: 2, tag_name: 'dsh-backup_2026-11-27_08-30-00', published_at: '2026-11-27T00:00:00Z', assets: [{ id: 8, name: 'other.txt', size: 1 }, { id: 7, name: 'dsh-backup_2026-11-27_08-30-00.zip', size: 200 }] },
+      { id: 3, tag_name: 'dsh-backup_2026-11-29_08-30-00', published_at: '2026-11-29T00:00:00Z', assets: [{ id: 6, name: 'dsh-backup_2026-11-29_08-30-00.zip', size: 300 }] },
+      { id: 4, tag_name: 'dsh-backup_other-notes', published_at: '2026-11-30T00:00:00Z', assets: [{ id: 5, name: 'dsh-backup_2026-11-30_08-30-00.zip', size: 400 }] },
     ])
     expect(items.map(item => item.assetId)).toEqual([6, 7])
     expect(items[0].size).toBe(300)
+  })
+  it('保留排序以发布时间为准，与 commit 提交时间无关', () => {
+    const items = pickBackups([
+      { id: 1, tag_name: 'dsh-backup_2026-11-30_21-36-48', published_at: '2026-11-30T13:36:50Z', assets: [{ id: 1, name: 'dsh-backup_2026-11-30_21-36-48.zip', size: 100 }] },
+      { id: 2, tag_name: 'dsh-backup_2026-11-29_08-30-00', published_at: '2026-11-29T00:30:00Z', assets: [{ id: 2, name: 'dsh-backup_2026-11-29_08-30-00.zip', size: 100 }] },
+      { id: 3, tag_name: 'dsh-backup_2026-11-28_08-30-00', published_at: '2026-11-28T00:30:00Z', assets: [{ id: 3, name: 'dsh-backup_2026-11-28_08-30-00.zip', size: 100 }] },
+      { id: 4, tag_name: 'dsh-backup_2026-11-27_08-30-00', published_at: '2026-11-27T00:30:00Z', assets: [{ id: 4, name: 'dsh-backup_2026-11-27_08-30-00.zip', size: 100 }] },
+    ])
+    expect(items.map(item => item.assetId)).toEqual([1, 2, 3, 4])
+    expect(planRetention(items, 3)).toEqual([items[3]])
   })
   it('保留份数下限 3 上限 14', () => {
     const list = Array.from({ length: 20 }, (_, index) => ({ releaseId: index }))
