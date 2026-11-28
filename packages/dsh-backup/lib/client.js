@@ -181,36 +181,38 @@ window.__ModuleLoader__.load({
         backupPasswordMismatch: '两次口令不一致',
         backupPasswordWrong: '口令错误或备份已损坏',
         backupRestoreRestart: '需重启 DSH 后生效。',
-        backupRestoreSummary: '新增 {added} 个文件，覆盖 {overwritten} 个，安装 {installed} 个插件，已合并 workspace.json。',
+        backupRestoreSummary: '新增 {added} 个文件，覆盖 {overwritten} 个，安装 {installed} 个插件，已合并工作区归属。',
         backupRestorePluginFailed: '，{count} 个安装失败',
         backupConfigure: '配置',
         backupTokenPlaceholder: 'GitHub 个人访问令牌（PAT），需仓库读写权限，用于 Release 上传与下载',
         backupProxy: '代理',
-        backupProxyPlaceholder: '留空自动选最快线路，如 http://host:port',
+        backupProxyPlaceholder: '留空不指定代理，如 http://host:port',
         backupCloudUpload: '上传到云端',
         backupCloudRestore: '从云端恢复',
         backupCloudList: '云端备份',
         backupCloudEmpty: '云端暂无备份',
         backupCloudLoading: '读取云端备份…',
         backupCloudReload: '刷新',
-        backupCloudStageSelect: '正在选择线路…',
         backupCloudStagePack: '正在打包备份…',
         backupCloudStageRelease: '正在创建 Release…',
         backupCloudStageUpload: '正在上传 {size}…',
+        backupCloudStageDownload: '正在下载备份 {size}…',
         backupCloudStagePrune: '正在清理旧备份…',
         backupCloudUploaded: '已上传 {name}（{size}）',
         backupCloudUploadFailed: '云端上传失败：',
         backupCloudRestoring: '恢复中…',
         backupCloudUploading: '上传中…',
         backupCloudRestored: '云端备份已还原',
+        backupCloudRestoreFailed: '云端恢复失败：',
         backupCloudSelect: '选择',
         backupCloudConfirm: '恢复选中备份',
         backupCloudCancel: '取消',
+        backupCloudCanceled: '任务已取消',
         backupCloudTime: '备份时间',
         backupCloudPruned: '，清理 {count} 份旧备份',
         backupCloudNeedConfig: '请先配置目标仓库与令牌',
         backupCloudBadRepo: '仓库地址格式应为 owner/repo',
-        backupCloudStageHint: '上传在后台继续，可随时回来查看进度',
+        backupCloudStageHint: '任务在后台继续，可随时回来查看进度',
         backupCloudSummary: '新增 {added} 个文件，覆盖 {overwritten} 个',
         backupProxyTest: '测试',
         backupProxyTesting: '测试中…',
@@ -257,7 +259,7 @@ window.__ModuleLoader__.load({
     .dsh-backup-form textarea{border-radius:var(--dsh-backup-radius)!important;font-size:13px}
     .dsh-backup-preset-name{border-radius:var(--dsh-backup-radius)!important}
     .dsh-backup-form > * + *{border-top:0.5px solid var(--dsw-alias-border-l1)}
-    .dsh-backup-form > .dsh-backup-form-note{border-top:0}
+    .dsh-backup-form > .dsh-backup-form-note{border-top:0;animation:dsh-backup-fade-in .25s ease-out}
     .dsh-backup-setting-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:16px 0}
     .dsh-backup-setting-text{display:flex;flex-direction:column;gap:4px;min-width:0}
     .dsh-backup-setting-label{font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary)}
@@ -287,6 +289,7 @@ window.__ModuleLoader__.load({
     .dsh-backup-combined-section{padding:0}
     .dsh-backup-preset-save-row + *{border-top:0.5px solid var(--dsw-alias-border-l1);padding-top:12px}
     .dsh-backup-disclosure-body{border-top:0.5px solid var(--dsw-alias-border-l1)}
+    .dsh-backup-disclosure-body.is-hidden{height:0;overflow:hidden;visibility:hidden;border-top:0}
     .dsh-backup-disclosure-toggle{flex:none}
     .dsh-backup-segmented{display:inline-flex;align-items:center;gap:2px;padding:2px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-1)}
     .dsh-backup-segment{box-sizing:border-box;min-width:46px;height:24px;padding:0 8px;border:0;border-radius:calc(var(--dsh-backup-radius) - 2px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:1;cursor:pointer}
@@ -310,12 +313,15 @@ window.__ModuleLoader__.load({
     .dsh-backup-tree-box{margin-top:8px;min-height:180px;max-height:320px;overflow-y:auto;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsh-backup-radius);padding:6px;background:var(--dsw-alias-bg-layer-1)}
     .dsh-backup-tree-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:162px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:var(--dsh-backup-radius);color:var(--dsw-alias-label-secondary,inherit)}
     .dsh-backup-tree-empty-icon{color:var(--dsw-alias-state-warn-primary,#f59e0b);opacity:.55}
-    .dsh-backup-tree-empty-hint{font-size:12px;opacity:.55}
+    .dsh-backup-tree-empty-hint{font-size:12px;opacity:.55;animation:dsh-backup-fade-in .25s ease-out}
     .dsh-backup-tree-skeleton{display:flex;flex-direction:column;gap:4px;padding:4px 2px}
     .dsh-backup-tree-skeleton-row{display:flex;align-items:center;gap:10px;min-height:26px;padding:3px 8px}
     .dsh-backup-tree-skeleton-icon{width:16px;height:16px;border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-3,rgba(128,128,128,.18));animation:dsh-backup-shimmer 1.2s ease-in-out infinite}
     .dsh-backup-tree-skeleton-line{height:10px;border-radius:999px;background:var(--dsw-alias-bg-layer-3,rgba(128,128,128,.18));animation:dsh-backup-shimmer 1.2s ease-in-out infinite}
     @keyframes dsh-backup-shimmer{0%,100%{opacity:.35}50%{opacity:.7}}
+    @keyframes dsh-backup-fade-in{from{opacity:0;transform:translateY(4px)}}
+    @keyframes dsh-backup-pop-in{from{opacity:0;transform:translateY(-6px) scale(.98)}}
+    @keyframes dsh-backup-pop-out{to{opacity:0;transform:translateY(-4px) scale(.98)}}
     .dsh-backup-tree-item{margin:0;padding:0}
     .dsh-backup-tree-row{box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) 96px;align-items:center;column-gap:6px;width:100%;min-width:0;min-height:26px;border-radius:var(--dsh-backup-radius)}
     .dsh-backup-tree-action:hover{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08))}
@@ -337,8 +343,14 @@ window.__ModuleLoader__.load({
     .dsh-backup-restore-value{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
     .dsh-backup-restore-input{flex:1;min-width:0;box-sizing:border-box;padding:4px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:6px;background:transparent;color:inherit;font-size:13px}
     .dsh-backup-restore-hint{margin:8px 0 0;opacity:.7;font-size:12px;line-height:1.5}
-    .dsh-backup-restore-error{margin:8px 0 0;color:#f87171;font-size:12px;line-height:1.5}
+    .dsh-backup-text-in{animation:dsh-backup-fade-in .25s ease-out}
+    .dsh-backup-cloud-stage{animation:dsh-backup-fade-in .25s ease-out}
+    .dsh-backup-cloud-picker{animation:dsh-backup-pop-in .22s ease-out}
+    .dsh-backup-cloud-picker.is-closing{animation:dsh-backup-pop-out .18s ease-in forwards}
+    @media (prefers-reduced-motion:reduce){.dsh-backup-text-in,.dsh-backup-cloud-stage,.dsh-backup-restore-error,.dsh-backup-restore-summary,.dsh-backup-restart,.dsh-backup-cloud-empty,.dsh-backup-tree-empty-hint,.dsh-backup-form-note,.dsh-backup-cloud-picker,.dsh-backup-cloud-picker.is-closing{animation:none}}
+    .dsh-backup-restore-error{margin:8px 0 0;color:#f87171;font-size:12px;line-height:1.5;animation:dsh-backup-fade-in .25s ease-out}
     .dsh-backup-restore-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:12px}
+    .dsh-backup-cancel-wrap{margin-right:auto}
     .dsh-backup-restore-steps{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
     .dsh-backup-restore-step{display:flex;align-items:center;gap:10px;font-size:13px;opacity:.5}
     .dsh-backup-restore-step.is-active{opacity:1;font-weight:500}
@@ -347,13 +359,13 @@ window.__ModuleLoader__.load({
     .dsh-backup-restore-step.is-active .dsh-backup-restore-dot{border-color:var(--dsw-alias-text-muted,rgba(160,160,160,.9));background:transparent;color:inherit}
     .dsh-backup-restore-step.is-done .dsh-backup-restore-dot{border-color:var(--dsw-alias-state-success-primary,#10b981);color:var(--dsw-alias-state-success-primary,#10b981)}
     .dsh-backup-restore-result{margin-top:12px}
-    .dsh-backup-restore-summary{display:block;opacity:.8;font-size:12px;line-height:1.5}
-    .dsh-backup-restart{margin:6px 0 0;color:var(--dsw-alias-state-warn-primary,#f59e0b);font-size:12px}
+    .dsh-backup-restore-summary{display:block;opacity:.8;font-size:12px;line-height:1.5;animation:dsh-backup-fade-in .25s ease-out}
+    .dsh-backup-restart{margin:6px 0 0;color:var(--dsw-alias-state-warn-primary,#f59e0b);font-size:12px;animation:dsh-backup-fade-in .25s ease-out}
     /* 云端恢复选择器：与设置行同密度，选中态用底色区分。 */
     .dsh-backup-cloud-picker{margin:12px 0 0;padding:12px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05))}
     .dsh-backup-cloud-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
     .dsh-backup-cloud-title{font-size:13px;font-weight:600}
-    .dsh-backup-cloud-empty{margin:8px 0;padding:18px 0;text-align:center;opacity:.6;font-size:12px}
+    .dsh-backup-cloud-empty{margin:8px 0;padding:18px 0;text-align:center;opacity:.6;font-size:12px;animation:dsh-backup-fade-in .25s ease-out}
     .dsh-backup-cloud-list{list-style:none;margin:0;padding:0;max-height:220px;overflow-y:auto}
     .dsh-backup-cloud-item{margin:0;padding:0;border-radius:6px}
     .dsh-backup-cloud-item.is-selected{background:var(--dsw-alias-bg-layer-3,rgba(128,128,128,.12))}
@@ -467,11 +479,11 @@ window.__ModuleLoader__.load({
 
 
     /** 云端恢复选择器：列出远端备份，选中后交给服务端还原流程。 */
-    function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes }) {
+    function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes, closing }) {
       if (!open) return null
       const list = Array.isArray(items) ? items : []
       return jsxs('div', {
-        className: 'dsh-backup-cloud-picker', role: 'dialog', 'aria-label': t('backupCloudList'),
+        className: 'dsh-backup-cloud-picker' + (closing ? ' is-closing' : ''), role: 'dialog', 'aria-label': t('backupCloudList'),
         children: [
           jsxs('div', { className: 'dsh-backup-cloud-head', children: [
             jsx('span', { className: 'dsh-backup-cloud-title', children: t('backupCloudList') }, 'title'),
@@ -534,7 +546,7 @@ window.__ModuleLoader__.load({
               }, 'control'),
             ],
           }, 'head'),
-          open ? jsx('div', { className: 'dsh-backup-disclosure-body', children }, 'body') : null,
+          jsx('div', { className: 'dsh-backup-disclosure-body' + (open ? '' : ' is-hidden'), children }, 'body'),
         ],
       }, 'row')
     }
@@ -555,6 +567,9 @@ window.__ModuleLoader__.load({
     const BACKUP_CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
     const BACKUP_CLOUD_UPLOAD_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/upload-status'
     const BACKUP_CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
+    const BACKUP_CLOUD_RESTORE_START_ROUTE = '/api/starlong/dsh-backup/cloud/restore-start'
+    const BACKUP_CLOUD_RESTORE_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/restore-status'
+    const BACKUP_CLOUD_CANCEL_ROUTE = '/api/starlong/dsh-backup/cloud/cancel'
 
     /** 把根绝对路径端点挂到页面 base 下，兼容带路径前缀的反向代理。 */
     function resolveApiUrl(path) {
@@ -675,30 +690,48 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState(null)
       const [sectionOpen, setSectionOpen] = useState({})
       const [cloudTask, setCloudTask] = useState(null)
-      const [cloudRestoring, setCloudRestoring] = useState(false)
       const [cloudError, setCloudError] = useState('')
       const [proxyTesting, setProxyTesting] = useState(false)
       const [proxyTestResult, setProxyTestResult] = useState(null)
       const [cloudPickerOpen, setCloudPickerOpen] = useState(false)
+      const [cloudClosing, setCloudClosing] = useState(false)
       const [cloudItems, setCloudItems] = useState([])
       const [cloudLoading, setCloudLoading] = useState(false)
       const [cloudSelected, setCloudSelected] = useState(null)
       const [cloudNotice, setCloudNotice] = useState('')
       const proxyInputRef = useRef(null)
-      const cloudUploading = cloudTask?.status === 'running'
+      const closeTimerRef = useRef(null)
+      const cloudUploading = cloudTask?.status === 'running' && cloudTask?.kind !== 'restore'
+      const cloudRestoring = cloudTask?.status === 'running' && cloudTask?.kind === 'restore'
       const cloudBusy = cloudUploading || cloudRestoring
       const currentProxy = () => proxyInputRef.current?.value?.trim() || ''
       const cloudStageText = () => {
         const task = cloudTask
         if (!task) return ''
-        if (task.status === 'success') {
+        if (task.status === 'canceled') return t('backupCloudCanceled')
+        if (task.status === 'success' && task.kind !== 'restore') {
           const result = task.result || {}
           const extra = Number(result.removed) > 0 ? t('backupCloudPruned').replace('{count}', String(result.removed)) : ''
           return t('backupCloudUploaded').replace('{name}', result.name || '').replace('{size}', formatBytes(result.bytes || 0)) + extra
         }
-        if (task.status === 'failed') return t('backupCloudUploadFailed') + (task.error || '')
-        const stage = String(task.stage || 'select')
-        if (stage === 'upload' && task.size > 0) return t('backupCloudStageUpload').replace('{size}', Math.min(100, Math.round(task.sent / task.size * 100)) + '%')
+        if (task.status === 'success' && task.kind === 'restore') {
+          const result = task.result || {}
+          const installFailed = Number(result.failed) || 0
+          return t('backupCloudRestored') + '：' + t('backupRestoreSummary')
+            .replace('{added}', String(result.written ?? 0)).replace('{overwritten}', String(result.overwritten ?? 0)).replace('{installed}', String(result.installed ?? 0)) +
+            (installFailed > 0 ? t('backupRestorePluginFailed').replace('{count}', String(installFailed)) : '') + t('backupRestoreRestart')
+        }
+        if (task.status === 'failed') {
+          const prefix = t(task.kind === 'restore' ? 'backupCloudRestoreFailed' : 'backupCloudUploadFailed')
+          return prefix + (task.code === 'password' ? t('backupPasswordWrong') : (task.error || ''))
+        }
+        if (task.notice) return task.notice
+        const stage = String(task.stage || (task.kind === 'restore' ? 'download' : 'pack'))
+        if (stage === 'upload' || stage === 'download') {
+          const percent = task.size > 0 ? Math.min(100, Math.round(task.sent / task.size * 100)) + '%' : ''
+          return t('backupCloudStage' + stage.charAt(0).toUpperCase() + stage.slice(1)).replace(' {size}', percent ? ' ' + percent : '')
+        }
+        if (stage === 'verify' || stage === 'files' || stage === 'modules') return t('backupRestorePhase' + stage.charAt(0).toUpperCase() + stage.slice(1))
         return t('backupCloudStage' + stage.charAt(0).toUpperCase() + stage.slice(1))
       }
       const loadCloudList = async () => {
@@ -716,19 +749,25 @@ window.__ModuleLoader__.load({
           setCloudLoading(false)
         }
       }
+      // 关闭弹框时先挂退出动画，200ms 后再卸载，避免「一下就没了」。
+      const closeCloudPicker = () => {
+        if (!cloudPickerOpen) return
+        setCloudClosing(true)
+        closeTimerRef.current = setTimeout(() => { setCloudPickerOpen(false); setCloudClosing(false) }, 200)
+      }
+
       const runCloudRestore = async () => {
-        if (cloudSelected === null || cloudRestoring) return
-        setCloudRestoring(true)
+        if (cloudSelected === null || cloudBusy) return
         setCloudError('')
+        setCloudNotice('')
         try {
-          const data = await request(BACKUP_CLOUD_RESTORE_ROUTE, { assetId: cloudSelected, proxy: currentProxy() })
-          const summary = t('backupCloudSummary').replace('{added}', String(data.written ?? 0)).replace('{overwritten}', String(data.overwritten ?? 0))
-          setCloudNotice(t('backupCloudRestored') + '：' + summary + '。' + t('backupRestoreRestart'))
-          setCloudPickerOpen(false)
+          const data = await request(BACKUP_CLOUD_RESTORE_START_ROUTE, { assetId: cloudSelected, proxy: currentProxy() })
+          if (!data?.started) throw new Error(t('backupCloudRestoreFailed'))
+          setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '', kind: 'restore' })
+          closeCloudPicker()
+          void pollCloudTask()
         } catch (e) {
           setCloudError(e?.code === 'password' ? t('backupPasswordWrong') : (e?.message || ''))
-        } finally {
-          setCloudRestoring(false)
         }
       }
       const runCloud = async kind => {
@@ -740,6 +779,7 @@ window.__ModuleLoader__.load({
             setCloudError(t('backupCloudNeedConfig'))
             return
           }
+          setCloudClosing(false)
           setCloudPickerOpen(true)
           await loadCloudList()
           return
@@ -751,7 +791,7 @@ window.__ModuleLoader__.load({
         try {
           const data = await request(BACKUP_CLOUD_UPLOAD_ROUTE, { proxy: currentProxy() })
           if (!data?.started) throw new Error(t('backupCloudUploadFailed'))
-          setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '' })
+          setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '', kind: 'upload' })
           void pollCloudTask()
         } catch (e) {
           setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
@@ -825,10 +865,27 @@ window.__ModuleLoader__.load({
       }
       const pollCloudTask = async () => {
         try {
-          const data = await request(BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, {})
-          const task = data?.state === 'idle' ? null : (data?.task || null)
+          const [upload, restore] = await Promise.all([
+            request(BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, {}),
+            request(BACKUP_CLOUD_RESTORE_STATUS_ROUTE, {}),
+          ])
+          const pick = (a, b) => {
+            if (a?.state === 'running') return a
+            if (b?.state === 'running') return b
+            if (!a || a.state === 'idle') return b
+            if (!b || b.state === 'idle') return a
+            return (a.task?.finishedAt || '') >= (b.task?.finishedAt || '') ? a : b
+          }
+          const active = pick(upload, restore)
+          const task = active?.state === 'idle' ? null : (active?.task || null)
           setCloudTask(prev => JSON.stringify(prev) === JSON.stringify(task) ? prev : task)
         } catch { /* 状态查询失败时保留上一次状态 */ }
+      }
+      const cancelCloudTask = async () => {
+        try {
+          await request(BACKUP_CLOUD_CANCEL_ROUTE, { kind: cloudTask?.kind === 'restore' ? 'restore' : 'upload' })
+          await pollCloudTask()
+        } catch (e) { setCloudError(e?.message || '') }
       }
       const uploadFile = async file => {
         const res = await fetch(resolveApiUrl(BACKUP_UPLOAD_ROUTE), {
@@ -890,7 +947,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         void pollCloudTask()
         const timer = setInterval(() => void pollCloudTask(), 2000)
-        return () => clearInterval(timer)
+        return () => { clearInterval(timer); clearTimeout(closeTimerRef.current) }
       }, [])
       // 原生文件选择器选 zip；会话内 pathFor 拿不到真实路径，保留 File 供上传字节。
       const pickRestoreFile = event => {
@@ -1243,14 +1300,15 @@ window.__ModuleLoader__.load({
                         ] }, 'proxy-field'),
                       ],
                     }, 'fields'),
-                    proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
-                    cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
-                    cloudTask && cloudTask.status === 'running' ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudStageText() + ' · ' + t('backupCloudStageHint') }, 'cloud-stage') : null,
-                    cloudTask && cloudTask.status !== 'running' ? jsx('p', { className: cloudTask.status === 'failed' ? 'dsh-backup-restore-error' : 'dsh-backup-restore-hint', role: cloudTask.status === 'failed' ? 'alert' : 'status', children: cloudStageText() }, 'cloud-result') : null,
+                    proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-text-in', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
+                    cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-text-in', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
+                    cloudTask && cloudTask.status === 'running' ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-cloud-stage', role: 'status', children: cloudStageText() + ' · ' + t('backupCloudStageHint') }, 'cloud-stage') : null,
+                    cloudTask && cloudTask.status !== 'running' ? jsx('p', { className: 'dsh-backup-cloud-stage ' + (cloudTask.status === 'failed' ? 'dsh-backup-restore-error' : 'dsh-backup-restore-hint'), role: cloudTask.status === 'failed' ? 'alert' : 'status', children: cloudStageText() }, 'cloud-result') : null,
                     !cloudPickerOpen && cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
                     jsx('div', {
                       className: 'dsh-backup-restore-actions',
                       children: [
+                        cloudBusy ? jsx('span', { className: 'dsh-backup-cancel-wrap', children: jsx(Button, { variant: 'outline', size: 'sm', onClick: cancelCloudTask, children: t('backupCloudCancel') }, 'cloud-cancel') }, 'cloud-cancel-wrap') : null,
                         jsx(Button, { variant: 'ghost', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('restore'), children: cloudRestoring ? t('backupCloudRestoring') : t('backupCloudRestore') }, 'cloud-restore'),
                         jsx(Button, { variant: 'outline', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('upload'), children: cloudUploading ? t('backupCloudUploading') : t('backupCloudUpload') }, 'cloud-upload'),
                       ],
@@ -1259,7 +1317,8 @@ window.__ModuleLoader__.load({
                       t, open: cloudPickerOpen, items: cloudItems, loading: cloudLoading,
                       error: cloudError, selected: cloudSelected, busy: cloudBusy,
                       onSelect: setCloudSelected, onConfirm: runCloudRestore,
-                      onClose: () => setCloudPickerOpen(false), onReload: loadCloudList,
+                      onClose: closeCloudPicker, onReload: loadCloudList,
+                      closing: cloudClosing,
                       formatBytes,
                     }, 'cloud-picker') : null,
                   ],

@@ -7,8 +7,9 @@ import { SettingRow } from './components/SettingRow.jsx'
 import { RestoreOverlay } from './components/RestoreOverlay.jsx'
 import { CloudPicker } from './components/CloudPicker.jsx'
 import { DisclosureRow } from './components/DisclosureRow.jsx'
-import { BACKUP_EXPORT_ROUTE, BACKUP_TOKEN_HEADER, BACKUP_TREE_ROUTE, BACKUP_PRESET_ROUTE, BACKUP_REVEAL_ROUTE, BACKUP_VERSIONS_ROUTE, BACKUP_VERIFY_ROUTE, BACKUP_RESTORE_STREAM_ROUTE, BACKUP_UPLOAD_ROUTE, BACKUP_TEST_ROUTE, BACKUP_CLOUD_LIST_ROUTE, BACKUP_CLOUD_UPLOAD_ROUTE, BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, BACKUP_CLOUD_RESTORE_ROUTE, resolveApiUrl } from './api.js'
+import { BACKUP_EXPORT_ROUTE, BACKUP_TOKEN_HEADER, BACKUP_TREE_ROUTE, BACKUP_PRESET_ROUTE, BACKUP_REVEAL_ROUTE, BACKUP_VERSIONS_ROUTE, BACKUP_VERIFY_ROUTE, BACKUP_RESTORE_STREAM_ROUTE, BACKUP_UPLOAD_ROUTE, BACKUP_TEST_ROUTE, BACKUP_CLOUD_LIST_ROUTE, BACKUP_CLOUD_UPLOAD_ROUTE, BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, BACKUP_CLOUD_RESTORE_START_ROUTE, BACKUP_CLOUD_RESTORE_STATUS_ROUTE, BACKUP_CLOUD_CANCEL_ROUTE, resolveApiUrl } from './api.js'
 import { SegmentedControl } from './components/SegmentedControl.jsx'
+
 
 /** 体积显示：保留一位小数，避免长数字撑破布局。 */
 export function formatBytes(bytes) {
@@ -81,30 +82,48 @@ export function BackupPanel(props) {
   const [error, setError] = useState(null)
   const [sectionOpen, setSectionOpen] = useState({})
   const [cloudTask, setCloudTask] = useState(null)
-  const [cloudRestoring, setCloudRestoring] = useState(false)
   const [cloudError, setCloudError] = useState('')
   const [proxyTesting, setProxyTesting] = useState(false)
   const [proxyTestResult, setProxyTestResult] = useState(null)
   const [cloudPickerOpen, setCloudPickerOpen] = useState(false)
+  const [cloudClosing, setCloudClosing] = useState(false)
   const [cloudItems, setCloudItems] = useState([])
   const [cloudLoading, setCloudLoading] = useState(false)
   const [cloudSelected, setCloudSelected] = useState(null)
   const [cloudNotice, setCloudNotice] = useState('')
   const proxyInputRef = useRef(null)
-  const cloudUploading = cloudTask?.status === 'running'
+  const closeTimerRef = useRef(null)
+  const cloudUploading = cloudTask?.status === 'running' && cloudTask?.kind !== 'restore'
+  const cloudRestoring = cloudTask?.status === 'running' && cloudTask?.kind === 'restore'
   const cloudBusy = cloudUploading || cloudRestoring
   const currentProxy = () => proxyInputRef.current?.value?.trim() || ''
   const cloudStageText = () => {
     const task = cloudTask
     if (!task) return ''
-    if (task.status === 'success') {
+    if (task.status === 'canceled') return t('backupCloudCanceled')
+    if (task.status === 'success' && task.kind !== 'restore') {
       const result = task.result || {}
       const extra = Number(result.removed) > 0 ? t('backupCloudPruned').replace('{count}', String(result.removed)) : ''
       return t('backupCloudUploaded').replace('{name}', result.name || '').replace('{size}', formatBytes(result.bytes || 0)) + extra
     }
-    if (task.status === 'failed') return t('backupCloudUploadFailed') + (task.error || '')
-    const stage = String(task.stage || 'select')
-    if (stage === 'upload' && task.size > 0) return t('backupCloudStageUpload').replace('{size}', Math.min(100, Math.round(task.sent / task.size * 100)) + '%')
+    if (task.status === 'success' && task.kind === 'restore') {
+      const result = task.result || {}
+      const installFailed = Number(result.failed) || 0
+      return t('backupCloudRestored') + '：' + t('backupRestoreSummary')
+        .replace('{added}', String(result.written ?? 0)).replace('{overwritten}', String(result.overwritten ?? 0)).replace('{installed}', String(result.installed ?? 0)) +
+        (installFailed > 0 ? t('backupRestorePluginFailed').replace('{count}', String(installFailed)) : '') + t('backupRestoreRestart')
+    }
+    if (task.status === 'failed') {
+      const prefix = t(task.kind === 'restore' ? 'backupCloudRestoreFailed' : 'backupCloudUploadFailed')
+      return prefix + (task.code === 'password' ? t('backupPasswordWrong') : (task.error || ''))
+    }
+    if (task.notice) return task.notice
+    const stage = String(task.stage || (task.kind === 'restore' ? 'download' : 'pack'))
+    if (stage === 'upload' || stage === 'download') {
+      const percent = task.size > 0 ? Math.min(100, Math.round(task.sent / task.size * 100)) + '%' : ''
+      return t('backupCloudStage' + stage.charAt(0).toUpperCase() + stage.slice(1)).replace(' {size}', percent ? ' ' + percent : '')
+    }
+    if (stage === 'verify' || stage === 'files' || stage === 'modules') return t('backupRestorePhase' + stage.charAt(0).toUpperCase() + stage.slice(1))
     return t('backupCloudStage' + stage.charAt(0).toUpperCase() + stage.slice(1))
   }
   const loadCloudList = async () => {
@@ -122,19 +141,25 @@ export function BackupPanel(props) {
       setCloudLoading(false)
     }
   }
+  // 关闭弹框时先挂退出动画，200ms 后再卸载，避免「一下就没了」。
+  const closeCloudPicker = () => {
+    if (!cloudPickerOpen) return
+    setCloudClosing(true)
+    closeTimerRef.current = setTimeout(() => { setCloudPickerOpen(false); setCloudClosing(false) }, 200)
+  }
+
   const runCloudRestore = async () => {
-    if (cloudSelected === null || cloudRestoring) return
-    setCloudRestoring(true)
+    if (cloudSelected === null || cloudBusy) return
     setCloudError('')
+    setCloudNotice('')
     try {
-      const data = await request(BACKUP_CLOUD_RESTORE_ROUTE, { assetId: cloudSelected, proxy: currentProxy() })
-      const summary = t('backupCloudSummary').replace('{added}', String(data.written ?? 0)).replace('{overwritten}', String(data.overwritten ?? 0))
-      setCloudNotice(t('backupCloudRestored') + '：' + summary + '。' + t('backupRestoreRestart'))
-      setCloudPickerOpen(false)
+      const data = await request(BACKUP_CLOUD_RESTORE_START_ROUTE, { assetId: cloudSelected, proxy: currentProxy() })
+      if (!data?.started) throw new Error(t('backupCloudRestoreFailed'))
+      setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '', kind: 'restore' })
+      closeCloudPicker()
+      void pollCloudTask()
     } catch (e) {
       setCloudError(e?.code === 'password' ? t('backupPasswordWrong') : (e?.message || ''))
-    } finally {
-      setCloudRestoring(false)
     }
   }
   const runCloud = async kind => {
@@ -146,6 +171,7 @@ export function BackupPanel(props) {
         setCloudError(t('backupCloudNeedConfig'))
         return
       }
+      setCloudClosing(false)
       setCloudPickerOpen(true)
       await loadCloudList()
       return
@@ -157,7 +183,7 @@ export function BackupPanel(props) {
     try {
       const data = await request(BACKUP_CLOUD_UPLOAD_ROUTE, { proxy: currentProxy() })
       if (!data?.started) throw new Error(t('backupCloudUploadFailed'))
-      setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '' })
+      setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '', kind: 'upload' })
       void pollCloudTask()
     } catch (e) {
       setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
@@ -231,10 +257,27 @@ export function BackupPanel(props) {
   }
   const pollCloudTask = async () => {
     try {
-      const data = await request(BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, {})
-      const task = data?.state === 'idle' ? null : (data?.task || null)
+      const [upload, restore] = await Promise.all([
+        request(BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, {}),
+        request(BACKUP_CLOUD_RESTORE_STATUS_ROUTE, {}),
+      ])
+      const pick = (a, b) => {
+        if (a?.state === 'running') return a
+        if (b?.state === 'running') return b
+        if (!a || a.state === 'idle') return b
+        if (!b || b.state === 'idle') return a
+        return (a.task?.finishedAt || '') >= (b.task?.finishedAt || '') ? a : b
+      }
+      const active = pick(upload, restore)
+      const task = active?.state === 'idle' ? null : (active?.task || null)
       setCloudTask(prev => JSON.stringify(prev) === JSON.stringify(task) ? prev : task)
     } catch { /* 状态查询失败时保留上一次状态 */ }
+  }
+  const cancelCloudTask = async () => {
+    try {
+      await request(BACKUP_CLOUD_CANCEL_ROUTE, { kind: cloudTask?.kind === 'restore' ? 'restore' : 'upload' })
+      await pollCloudTask()
+    } catch (e) { setCloudError(e?.message || '') }
   }
   const uploadFile = async file => {
     const res = await fetch(resolveApiUrl(BACKUP_UPLOAD_ROUTE), {
@@ -296,7 +339,7 @@ export function BackupPanel(props) {
   useEffect(() => {
     void pollCloudTask()
     const timer = setInterval(() => void pollCloudTask(), 2000)
-    return () => clearInterval(timer)
+    return () => { clearInterval(timer); clearTimeout(closeTimerRef.current) }
   }, [])
   // 原生文件选择器选 zip；会话内 pathFor 拿不到真实路径，保留 File 供上传字节。
   const pickRestoreFile = event => {
@@ -649,14 +692,15 @@ export function BackupPanel(props) {
                     ] }, 'proxy-field'),
                   ],
                 }, 'fields'),
-                proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
-                cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
-                cloudTask && cloudTask.status === 'running' ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudStageText() + ' · ' + t('backupCloudStageHint') }, 'cloud-stage') : null,
-                cloudTask && cloudTask.status !== 'running' ? jsx('p', { className: cloudTask.status === 'failed' ? 'dsh-backup-restore-error' : 'dsh-backup-restore-hint', role: cloudTask.status === 'failed' ? 'alert' : 'status', children: cloudStageText() }, 'cloud-result') : null,
+                proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-text-in', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
+                cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-text-in', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
+                cloudTask && cloudTask.status === 'running' ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-cloud-stage', role: 'status', children: cloudStageText() + ' · ' + t('backupCloudStageHint') }, 'cloud-stage') : null,
+                cloudTask && cloudTask.status !== 'running' ? jsx('p', { className: 'dsh-backup-cloud-stage ' + (cloudTask.status === 'failed' ? 'dsh-backup-restore-error' : 'dsh-backup-restore-hint'), role: cloudTask.status === 'failed' ? 'alert' : 'status', children: cloudStageText() }, 'cloud-result') : null,
                 !cloudPickerOpen && cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
                 jsx('div', {
                   className: 'dsh-backup-restore-actions',
                   children: [
+                    cloudBusy ? jsx('span', { className: 'dsh-backup-cancel-wrap', children: jsx(Button, { variant: 'outline', size: 'sm', onClick: cancelCloudTask, children: t('backupCloudCancel') }, 'cloud-cancel') }, 'cloud-cancel-wrap') : null,
                     jsx(Button, { variant: 'ghost', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('restore'), children: cloudRestoring ? t('backupCloudRestoring') : t('backupCloudRestore') }, 'cloud-restore'),
                     jsx(Button, { variant: 'outline', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('upload'), children: cloudUploading ? t('backupCloudUploading') : t('backupCloudUpload') }, 'cloud-upload'),
                   ],
@@ -665,7 +709,8 @@ export function BackupPanel(props) {
                   t, open: cloudPickerOpen, items: cloudItems, loading: cloudLoading,
                   error: cloudError, selected: cloudSelected, busy: cloudBusy,
                   onSelect: setCloudSelected, onConfirm: runCloudRestore,
-                  onClose: () => setCloudPickerOpen(false), onReload: loadCloudList,
+                  onClose: closeCloudPicker, onReload: loadCloudList,
+                  closing: cloudClosing,
                   formatBytes,
                 }, 'cloud-picker') : null,
               ],

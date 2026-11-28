@@ -1,10 +1,10 @@
 /**
- * GitHub Release 同步：按配置代理或并发测速结果选路，流式上传/下载备份附件。
+ * GitHub Release 同步：默认直连；失败后仅在存在系统代理或配置代理时切换代理重试。
  * 直连走 node:https（不读环境变量代理），代理走 HTTP CONNECT 隧道后 TLS。
  * @module dsh-backup/github
  */
 import { createReadStream, createWriteStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { stat, unlink } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest, Agent as HttpsAgent } from 'node:https'
 import { connect as tlsConnect } from 'node:tls'
@@ -18,6 +18,7 @@ const ZIP_PATTERN = /^dsh-backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$/
 const TAG_PATTERN = /^dsh-backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/
 const PROBE_TIMEOUT_MS = 8000
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000
+const STALE_TIMEOUT_MS = 20 * 1000
 const USER_AGENT = 'dsh-backup'
 const API_VERSION = '2022-11-28'
 
@@ -93,43 +94,20 @@ export function measureProxy(proxyUrl, targetUrl = 'https://' + API_HOST, timeou
   })
 }
 
-/** 配置代理直接用；否则并发测速取更快的一条，两条都失败才报错。 */
-export async function chooseTransport(proxyRaw, options = {}) {
+/** 默认直连开跑；配置代理优先认配置，否则有代理环境变量代理才留作备线。 */
+export function chooseTransport(proxyRaw, options = {}) {
   const configured = typeof proxyRaw === 'string' ? proxyRaw.trim() : ''
-  if (configured !== '') {
-    return { mode: 'proxy', proxyUrl: configured, reason: 'configured', direct: null, proxy: null }
-  }
   const sys = typeof options.systemProxy === 'string' ? options.systemProxy : systemProxy()
-  const directMeasure = options.measureDirect || measureDirect
-  const proxyMeasure = options.measureProxy || measureProxy
-  const target = 'https://' + API_HOST
-  const [direct, proxy] = await Promise.all([
-    directMeasure(target, PROBE_TIMEOUT_MS),
-    sys !== '' ? proxyMeasure(sys, target, PROBE_TIMEOUT_MS) : Promise.resolve({ error: 'no proxy' }),
-  ])
-  const directOk = Number.isFinite(direct?.ms)
-  const proxyOk = Number.isFinite(proxy?.ms)
-  if (!directOk && !proxyOk) {
-    const detail = [direct?.error, proxy?.error].filter(Boolean).join(' / ')
-    throw new Error('直连与代理均不可用' + (detail ? '：' + detail : ''))
-  }
-  const useProxy = proxyOk && (!directOk || proxy.ms < direct.ms)
-  return {
-    mode: useProxy ? 'proxy' : 'direct',
-    proxyUrl: useProxy ? sys : '',
-    reason: useProxy ? 'proxy faster' : 'direct faster',
-    direct, proxy,
-  }
+  const fallback = configured || sys
+  const task = mode => ({ mode, proxyUrl: mode === 'proxy' ? fallback : '', reason: mode === 'direct' ? 'direct first' : 'configured', direct: null, proxy: null })
+  const direct = task('direct')
+  direct.fallback = fallback ? task('proxy') : null
+  return direct
 }
 
-/** 只把可展示的测速结果交给前端，不带代理地址与凭据。 */
-export function describeTransport(transport) {
-  return {
-    mode: transport.mode,
-    directMs: Number.isFinite(transport.direct?.ms) ? transport.direct.ms : null,
-    proxyMs: Number.isFinite(transport.proxy?.ms) ? transport.proxy.ms : null,
-    reason: transport.reason,
-  }
+/** 失败后切换线路：仅当存在备线（环境变量或配置代理）时返回代理线路。 */
+export function fallbackTransport(transport) {
+  return transport?.fallback || null
 }
 
 function normalizeProxy(proxyUrl) {
@@ -192,7 +170,7 @@ function collectResponse(res, resolve, reject) {
   res.on('error', reject)
 }
 
-function rawRequest(transport, options) {
+function rawRequestOnce(transport, options) {
   return new Promise((resolve, reject) => {
     const { host, path, method = 'GET', headers = {}, body = null } = options
     const req = httpsRequest({
@@ -208,8 +186,27 @@ function rawRequest(transport, options) {
   })
 }
 
-function openResponse(transport, url, headers) {
+/** 网络层失败才换代理重试；HTTP 401/404 等业务错误不重试。 */
+async function rawRequest(transport, options) {
+  try {
+    return await rawRequestOnce(transport, options)
+  } catch (error) {
+    const next = fallbackTransport(transport)
+    if (!next) throw error
+    return rawRequestOnce(next, options)
+  }
+}
+
+/** 主动取消：用带 code 的错误区分用户取消与真实失败，避免误报。 */
+function canceledError() {
+  const error = new Error('已取消')
+  error.code = 'CANCELED'
+  return error
+}
+
+function openResponse(transport, url, headers, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(canceledError())
     const target = new URL(url)
     const req = httpsRequest({
       host: target.hostname,
@@ -220,8 +217,12 @@ function openResponse(transport, url, headers) {
       headers: { Host: target.hostname, 'User-Agent': USER_AGENT, ...headers },
       timeout: REQUEST_TIMEOUT_MS,
     }, resolve)
+    const onAbort = () => req.destroy(canceledError())
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const cleanup = () => signal?.removeEventListener('abort', onAbort)
     req.on('timeout', () => { req.destroy(new Error('request timeout')) })
-    req.on('error', reject)
+    req.on('error', error => { cleanup(); reject(error) })
+    req.on('close', cleanup)
     req.end()
   })
 }
@@ -277,68 +278,139 @@ export function deleteTag(transport, repo, token, tag) {
   return githubApi(transport, repo, token, '/git/refs/tags/' + encodeURIComponent(tag), 'DELETE')
 }
 
-/** 附件上传用文件流，避免 200MB 级备份整包进内存。 */
-export async function uploadReleaseAsset(transport, repo, token, releaseId, filePath, name, onProgress) {
+/** 附件上传用文件流，避免 200MB 级备份整包进内存；直连失败且存在代理时换线重传。 */
+export async function uploadReleaseAsset(transport, repo, token, releaseId, filePath, name, onProgress, signal, onSwitch) {
   const size = (await stat(filePath)).size
-  const path = '/repos/' + repo + '/releases/' + releaseId + '/assets?name=' + encodeURIComponent(name)
-  const headers = {
-    Host: UPLOAD_HOST,
-    'User-Agent': USER_AGENT,
-    Accept: 'application/vnd.github+json',
-    Authorization: 'Bearer ' + token,
-    'X-GitHub-Api-Version': API_VERSION,
-    'Content-Type': 'application/zip',
-    'Content-Length': String(size),
-  }
-  const result = await new Promise((resolve, reject) => {
-    const req = httpsRequest({
-      host: UPLOAD_HOST, port: 443, path, method: 'POST',
-      agent: agentFor(transport), headers, timeout: REQUEST_TIMEOUT_MS,
-    }, res => collectResponse(res, resolve, reject))
-    req.on('timeout', () => { req.destroy(new Error('request timeout')) })
-    req.on('error', reject)
-    const source = createReadStream(filePath)
-    let sent = 0
-    let lastPercent = -1
-    if (typeof onProgress === 'function') {
-      source.on('data', chunk => {
-        sent += chunk.length
-        const percent = Math.floor(sent / size * 100)
-        if (percent !== lastPercent) { lastPercent = percent; onProgress(sent, size) }
-      })
+  async function attempt(current) {
+    const path = '/repos/' + repo + '/releases/' + releaseId + '/assets?name=' + encodeURIComponent(name)
+    const headers = {
+      Host: UPLOAD_HOST,
+      'User-Agent': USER_AGENT,
+      Accept: 'application/vnd.github+json',
+      Authorization: 'Bearer ' + token,
+      'X-GitHub-Api-Version': API_VERSION,
+      'Content-Type': 'application/zip',
+      'Content-Length': String(size),
     }
-    source.on('error', error => { req.destroy(); reject(error) })
-    source.pipe(req)
-  })
-  if (result.status < 200 || result.status >= 300) throw ghError(result)
-  const json = JSON.parse(result.body.toString('utf8') || '{}')
-  return { assetId: json.id, size, name }
+    const result = await new Promise((resolve, reject) => {
+      const req = httpsRequest({
+        host: UPLOAD_HOST, port: 443, path, method: 'POST',
+        agent: agentFor(current), headers, timeout: REQUEST_TIMEOUT_MS,
+      }, res => collectResponse(res, resolve, reject))
+      req.on('timeout', () => { req.destroy(new Error('request timeout')) })
+      req.on('error', reject)
+      const source = createReadStream(filePath)
+      let sent = 0
+      let lastPercent = -1
+      if (typeof onProgress === 'function') {
+        source.on('data', chunk => {
+          sent += chunk.length
+          const percent = Math.floor(sent / size * 100)
+          if (percent !== lastPercent) { lastPercent = percent; onProgress(sent, size) }
+        })
+      }
+      const onAbort = () => { req.destroy(canceledError()); source.destroy() }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      source.on('error', error => { req.destroy(); reject(error) })
+      source.pipe(req)
+    })
+    if (result.status < 200 || result.status >= 300) throw ghError(result)
+    const json = JSON.parse(result.body.toString('utf8') || '{}')
+    return { assetId: json.id, size, name }
+  }
+  try {
+    return await attempt(transport)
+  } catch (error) {
+    if (error?.code === 'CANCELED' || signal?.aborted) throw error
+    const next = fallbackTransport(transport)
+    if (!next) throw error
+    onSwitch?.()
+    onProgress?.(0, size)
+    return await attempt(next)
+  }
 }
 
-/** 私有仓库附件走 API 下载；302 到签名 URL 后不再带 Token。 */
-export async function downloadReleaseAsset(transport, repo, token, assetId, destPath) {
-  let url = 'https://' + API_HOST + '/repos/' + repo + '/releases/assets/' + assetId
-  let headers = {
-    Accept: 'application/octet-stream',
-    Authorization: 'Bearer ' + token,
-    'X-GitHub-Api-Version': API_VERSION,
-  }
-  for (let hop = 0; hop < 6; hop++) {
-    const res = await openResponse(transport, url, headers)
-    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-      res.resume()
-      url = new URL(res.headers.location, url).href
-      headers = { Accept: 'application/octet-stream' }
-      continue
+/** 私有仓库附件走 API 下载；302 到签名 URL 后不再带 Token。失败且有代理时换线续传。 */
+export async function downloadReleaseAsset(transport, repo, token, assetId, destPath, onProgress, signal, onSwitch) {
+  async function fetchAsset(current, offset, dest) {
+    let url = 'https://' + API_HOST + '/repos/' + repo + '/releases/assets/' + assetId
+    let headers = {
+      Accept: 'application/octet-stream',
+      Authorization: 'Bearer ' + token,
+      'X-GitHub-Api-Version': API_VERSION,
     }
-    if (res.statusCode !== 200) {
-      res.resume()
-      throw new Error('下载备份失败：HTTP ' + res.statusCode)
+    if (offset > 0) headers.Range = 'bytes=' + offset + '-'
+    for (let hop = 0; hop < 6; hop++) {
+      const res = await openResponse(current, url, headers, signal)
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume()
+        url = new URL(res.headers.location, url).href
+        headers = { Accept: 'application/octet-stream' }
+        if (offset > 0) headers.Range = 'bytes=' + offset + '-'
+        continue
+      }
+      if (res.statusCode !== 200 && res.statusCode !== 206) {
+        res.resume()
+        throw new Error('下载备份失败：HTTP ' + res.statusCode)
+      }
+      const partial = res.statusCode === 206
+      if (offset > 0 && !partial) {
+        res.resume()
+        throw new Error('服务器不支持断点续传')
+      }
+      const base = partial ? offset : 0
+      const size = (Number(res.headers['content-length']) || 0) + base
+      let received = 0
+      let lastPercent = -1
+      if (size > 0 && typeof onProgress === 'function') {
+        res.on('data', chunk => {
+          received += chunk.length
+          const downloaded = base + received
+          const percent = Math.floor(downloaded / size * 100)
+          if (percent !== lastPercent) { lastPercent = percent; onProgress(downloaded, size) }
+        })
+      }
+      let onAbort = null
+      if (signal) {
+        if (signal.aborted) throw canceledError()
+        onAbort = () => res.destroy(canceledError())
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+      // 连接建立但长时间无字节视为卡死，主动断开以触发换线
+      let staleTimer = null
+      const resetStale = () => {
+        clearTimeout(staleTimer)
+        staleTimer = setTimeout(() => res.destroy(new Error('下载长时间无进展')), STALE_TIMEOUT_MS)
+      }
+      res.on('data', resetStale)
+      try {
+        resetStale()
+        await pipeline(res, createWriteStream(dest, { flags: partial ? 'a' : 'w', mode: 0o600 }))
+      } finally {
+        clearTimeout(staleTimer)
+        res.off('data', resetStale)
+        if (onAbort) signal.removeEventListener('abort', onAbort)
+      }
+      return { bytes: (await stat(dest)).size }
     }
-    await pipeline(res, createWriteStream(destPath, { mode: 0o600 }))
-    return { bytes: (await stat(destPath)).size }
+    throw new Error('下载备份失败：重定向次数过多')
   }
-  throw new Error('下载备份失败：重定向次数过多')
+  try {
+    return await fetchAsset(transport, 0, destPath)
+  } catch (error) {
+    if (error?.code === 'CANCELED' || signal?.aborted) throw error
+    const next = fallbackTransport(transport)
+    if (!next) throw error
+    const offset = (await stat(destPath).catch(() => null))?.size || 0
+    onSwitch?.()
+    onProgress?.(0, offset)
+    try {
+      return await fetchAsset(next, offset, destPath)
+    } catch (retryError) {
+      await unlink(destPath).catch(() => {})
+      throw retryError
+    }
+  }
 }
 
 /** 仓库名白名单，防路径注入。 */

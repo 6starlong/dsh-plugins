@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { buildMatcher, dshHome, describeChildren, scanTree, DEFAULT_PRESET } from './rules.js'
 import {
-  chooseTransport, createRelease, deleteRelease, deleteTag, describeTransport,
+  chooseTransport, createRelease, deleteRelease, deleteTag,
   downloadReleaseAsset, listReleases, measureDirect, measureProxy, pickBackups,
   planRetention, releaseTag, systemProxy, uploadReleaseAsset, validateRepo,
 } from './github.js'
@@ -43,6 +43,10 @@ const CLOUD_LIST_ROUTE = '/api/starlong/dsh-backup/cloud/list'
 const CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
 const CLOUD_UPLOAD_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/upload-status'
 const CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
+const CLOUD_RESTORE_START_ROUTE = '/api/starlong/dsh-backup/cloud/restore-start'
+const CLOUD_RESTORE_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/restore-status'
+const CLOUD_CANCEL_ROUTE = '/api/starlong/dsh-backup/cloud/cancel'
+
 const UPLOAD_PREFIX = 'dsh-backup-upload-'
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 const PROFILE_NAME = /^[A-Za-z0-9_-]{1,64}$/
@@ -767,7 +771,7 @@ export function apply(ctx, config) {
       sendJson(response, 200, { ok: true, count: times.length, latest })
     }
 
-    /** 并发测直连与代理两条线，各自独立不回退，便于对照当前网络真实速度。 */
+    /** 并发探测直连与代理两条线的连通性，各自独立不回退，供「测试」按钮展示。 */
     const onTest = async (request, response) => {
       if (rejectByConnection(ctx, request, response)) return
       if (!isTrustedExport(request)) return sendJson(response, 403, { ok: false, error: 'forbidden' })
@@ -803,9 +807,22 @@ export function apply(ctx, config) {
 
     /** 云端上传任务状态：只存进程内存，进程退出即清空；同时只允许一个任务。 */
     let cloudUploadTask = null
+    let cloudUploadAbort = null
 
     /** 云端恢复下载缓存：只留一份，与 assetId 绑定；失败保留供重试，成功或换包即删。 */
     let cloudRestoreCache = null
+
+    /** 云端恢复任务状态：mock 阶段推进与下载百分比，供前端联调；只存进程内存。 */
+    let cloudRestoreTask = null
+    let cloudRestoreAbort = null
+
+    /** 阶段间检查取消：中止网络流只能停下传输，阶段边界仍需主动退出。 */
+    const assertNotCanceled = signal => {
+      if (!signal?.aborted) return
+      const error = new Error('已取消')
+      error.code = 'CANCELED'
+      throw error
+    }
 
     /** 列云端备份：按 Release 附件筛选，时间倒序返回，供恢复选择器展示。 */
     const onCloudList = async (request, response) => {
@@ -815,7 +832,7 @@ export function apply(ctx, config) {
       try {
         const transport = await chooseTransport(cloudProxy(body, section))
         const releases = await listReleases(transport, cfg.repo, cfg.token)
-        sendJson(response, 200, { ok: true, items: pickBackups(releases), transport: describeTransport(transport) })
+        sendJson(response, 200, { ok: true, items: pickBackups(releases) })
       } catch (error) {
         ctx.logger?.warn?.('[dsh-plugins] 云端备份列表失败：' + (error?.message || String(error)))
         sendJson(response, 502, { ok: false, error: error?.message || String(error) })
@@ -832,32 +849,38 @@ export function apply(ctx, config) {
       }
       const home = dshHome()
       const task = {
-        status: 'running', stage: 'select', sent: 0, size: 0,
+        status: 'running', stage: 'pack', sent: 0, size: 0, kind: 'upload',
         result: null, error: '', startedAt: new Date().toISOString(), finishedAt: null,
       }
       cloudUploadTask = task
+      const abort = new AbortController()
+      cloudUploadAbort = abort
       sendJson(response, 200, { ok: true, started: true })
       void (async () => {
         let transport = null
         let releaseId = null
         let createdTag = null
-        const update = patch => { if (cloudUploadTask === task) Object.assign(task, patch) }
+        const update = patch => { if (cloudUploadTask === task && task.status !== 'canceled') Object.assign(task, patch) }
         try {
           transport = await chooseTransport(cloudProxy(body, section))
+          assertNotCanceled(abort.signal)
           const preset = typeof body?.preset === 'string' && body.preset !== '' ? body.preset : String(unwrap(section.preset, '') ?? '')
           const named = await loadNamed(home, preset)
           const options = mergeOptions(body, named)
           update({ stage: 'pack' })
           const backup = await createBackup(home, options, ctx, preset, null, cloudPassword(body, section))
+          assertNotCanceled(abort.signal)
           const filePath = join(home, EXPORT_DIR, backup.name)
           update({ stage: 'release' })
           createdTag = releaseTag(backup.name)
           const release = await createRelease(transport, cfg.repo, cfg.token, createdTag, backup.name)
           releaseId = release?.id ?? null
+          assertNotCanceled(abort.signal)
           update({ stage: 'upload', size: backup.bytes })
           const asset = await uploadReleaseAsset(transport, cfg.repo, cfg.token, release.id, filePath, backup.name, (sent, size) => {
-            update({ sent, size })
-          })
+            update(sent > 0 ? { sent, size, notice: '' } : { sent, size })
+          }, abort.signal, () => update({ notice: '直连失败，正在切换代理重试…' }))
+          assertNotCanceled(abort.signal)
           update({ stage: 'prune' })
           const releases = await listReleases(transport, cfg.repo, cfg.token)
           const removed = planRetention(pickBackups(releases), unwrap(section.retention, 7))
@@ -869,13 +892,14 @@ export function apply(ctx, config) {
           update({ status: 'success', stage: 'done', sent: backup.bytes, result: {
             ok: true, name: backup.name, bytes: backup.bytes,
             releaseId: release.id, assetId: asset.assetId, removed: removed.length,
-            transport: describeTransport(transport),
           }, finishedAt: new Date().toISOString() })
         } catch (error) {
           if (transport !== null && releaseId !== null) await deleteRelease(transport, cfg.repo, cfg.token, releaseId).catch(() => {})
           if (transport !== null && createdTag !== null) await deleteTag(transport, cfg.repo, cfg.token, createdTag).catch(() => {})
-          ctx.logger?.warn?.('[dsh-plugins] 云端上传失败：' + (error?.message || String(error)))
+          if (error?.code !== 'CANCELED') ctx.logger?.warn?.('[dsh-plugins] 云端上传失败：' + (error?.message || String(error)))
           update({ status: 'failed', error: error?.message || String(error), finishedAt: new Date().toISOString() })
+        } finally {
+          if (cloudUploadAbort === abort) cloudUploadAbort = null
         }
       })()
     }
@@ -889,15 +913,10 @@ export function apply(ctx, config) {
       sendJson(response, 200, { ok: true, state: task.status, task: { ...task } })
     }
 
-    /** 从云端恢复：下载选中附件到临时 zip，校验后走本地增量还原；成功即删，失败保留供重试。 */
-    const onCloudRestore = async (request, response) => {
-      const body = await readJsonBody(request) ?? {}
-      const cfg = cloudGuard(request, response)
-      if (cfg === null) return
+    /** 真实云端还原：下载附件到临时包（可复用缓存），增量还原；阶段与下载进度经回调上报。 */
+    async function performCloudRestore({ body, cfg, onStage, onProgress, signal, onSwitch }) {
       const assetId = Number(body?.assetId)
-      if (!Number.isSafeInteger(assetId) || assetId <= 0) {
-        return sendJson(response, 400, { ok: false, error: 'bad assetId' })
-      }
+      if (!Number.isSafeInteger(assetId) || assetId <= 0) return { status: 400, payload: { ok: false, error: 'bad assetId' } }
       const home = dshHome()
       const reuse = cloudRestoreCache !== null && cloudRestoreCache.assetId === assetId
       const tmp = reuse ? cloudRestoreCache.path : join(tmpdir(), UPLOAD_PREFIX + randomUUID() + '.zip')
@@ -913,10 +932,19 @@ export function apply(ctx, config) {
           const transport = await chooseTransport(cloudProxy(body, section))
           const releases = await listReleases(transport, cfg.repo, cfg.token)
           if (!pickBackups(releases).some(item => item.assetId === assetId)) throw new Error('云端备份不存在')
-          await downloadReleaseAsset(transport, cfg.repo, cfg.token, assetId, tmp)
+          assertNotCanceled(signal)
+          await downloadReleaseAsset(transport, cfg.repo, cfg.token, assetId, tmp, onProgress, signal, () => onSwitch?.())
+          assertNotCanceled(signal)
+        } else {
+          onStage?.('download')
         }
         cacheValid = true
-        payload = await restoreBackup(tmp, home, body?.dryRun === true, undefined, ctx, cloudPassword(body, section))
+        assertNotCanceled(signal)
+        onStage?.('verify')
+        payload = await restoreBackup(tmp, home, body?.dryRun === true, phase => {
+          if (phase === 1) onStage?.('files')
+          if (phase === 2) onStage?.('modules')
+        }, ctx, cloudPassword(body, section))
         status = payload.ok ? 200 : 409
         if (payload.ok) {
           await unlink(tmp).catch(() => {})
@@ -924,12 +952,87 @@ export function apply(ctx, config) {
           cacheValid = false
         }
       } catch (error) {
-        ctx.logger?.warn?.('[dsh-plugins] 云端恢复失败：' + (error?.message || String(error)))
+        if (error?.code !== 'CANCELED') ctx.logger?.warn?.('[dsh-plugins] 云端恢复失败：' + (error?.message || String(error)))
         status = 502
-        payload = { ok: false, error: error?.message || String(error) }
+        payload = { ok: false, error: error?.message || String(error), code: error?.code || '' }
       }
       if (cacheValid) cloudRestoreCache = { assetId, path: tmp }
       else await unlink(tmp).catch(() => {})
+      return { status, payload }
+    }
+
+    /** 启动云端恢复任务：立即返回，真实下载与还原在后台进行，进度写入内存状态供轮询。 */
+    const onCloudRestoreStart = async (request, response) => {
+      const body = await readJsonBody(request) ?? {}
+      const cfg = cloudGuard(request, response)
+      if (cfg === null) return
+      const assetId = Number(body?.assetId)
+      if (!Number.isSafeInteger(assetId) || assetId <= 0) {
+        return sendJson(response, 400, { ok: false, error: 'bad assetId' })
+      }
+      if (cloudRestoreTask && cloudRestoreTask.status === 'running') {
+        return sendJson(response, 409, { ok: false, error: '已有恢复任务进行中' })
+      }
+      const task = {
+        status: 'running', stage: 'download', sent: 0, size: 0, kind: 'restore',
+        result: null, error: '', startedAt: new Date().toISOString(), finishedAt: null,
+      }
+      cloudRestoreTask = task
+      const abort = new AbortController()
+      cloudRestoreAbort = abort
+      sendJson(response, 200, { ok: true, started: true })
+      void (async () => {
+        const update = patch => { if (cloudRestoreTask === task && task.status !== 'canceled') Object.assign(task, patch) }
+        const { status, payload } = await performCloudRestore({
+          body, cfg, signal: abort.signal,
+          onStage: stage => update({ stage }),
+          onProgress: (sent, size) => update(sent > 0 ? { sent, size, notice: '' } : { sent, size }),
+          onSwitch: () => update({ notice: '直连失败，正在切换代理重试…' }),
+        })
+        if (status === 200 && payload.ok) {
+          update({ status: 'success', stage: 'done', result: payload, finishedAt: new Date().toISOString() })
+        } else {
+          update({ status: 'failed', error: payload.error || '还原失败', code: payload.code || '', finishedAt: new Date().toISOString() })
+        }
+      })().finally(() => {
+        if (cloudRestoreAbort === abort) cloudRestoreAbort = null
+      })
+    }
+
+    /** 查询云端恢复状态：前端轮询用；只读内存。 */
+    const onCloudRestoreStatus = async (request, response) => {
+      if (rejectByConnection(ctx, request, response)) return
+      if (!isTrustedExport(request)) return sendJson(response, 403, { ok: false, error: 'forbidden' })
+      const task = cloudRestoreTask
+      if (!task) return sendJson(response, 200, { ok: true, state: 'idle' })
+      sendJson(response, 200, { ok: true, state: task.status, task: { ...task } })
+    }
+
+    /** 取消云端任务：置 canceled 并中止网络流；阶段边界检查避免继续推进。 */
+    const onCloudCancel = async (request, response) => {
+      if (rejectByConnection(ctx, request, response)) return
+      if (!isTrustedExport(request)) return sendJson(response, 403, { ok: false, error: 'forbidden' })
+      const body = await readJsonBody(request) ?? {}
+      const kind = body?.kind === 'upload' ? 'upload' : 'restore'
+      const task = kind === 'upload' ? cloudUploadTask : cloudRestoreTask
+      if (!task || task.status !== 'running') return sendJson(response, 409, { ok: false, error: '没有进行中的任务' })
+      const abort = kind === 'upload' ? cloudUploadAbort : cloudRestoreAbort
+      task.status = 'canceled'
+      task.finishedAt = new Date().toISOString()
+      abort?.abort()
+      sendJson(response, 200, { ok: true, canceled: true })
+    }
+
+    /** 从云端恢复：下载选中附件到临时 zip，校验后走本地增量还原；成功即删，失败保留供重试。 */
+    const onCloudRestore = async (request, response) => {
+      const body = await readJsonBody(request) ?? {}
+      const cfg = cloudGuard(request, response)
+      if (cfg === null) return
+      const assetId = Number(body?.assetId)
+      if (!Number.isSafeInteger(assetId) || assetId <= 0) {
+        return sendJson(response, 400, { ok: false, error: 'bad assetId' })
+      }
+      const { status, payload } = await performCloudRestore({ body, cfg })
       sendJson(response, status, payload)
     }
 
@@ -1084,6 +1187,9 @@ export function apply(ctx, config) {
       webServer.register({ kind: 'exact', path: CLOUD_UPLOAD_ROUTE, handler: onCloudUpload }),
       webServer.register({ kind: 'exact', path: CLOUD_UPLOAD_STATUS_ROUTE, handler: onCloudUploadStatus }),
       webServer.register({ kind: 'exact', path: CLOUD_RESTORE_ROUTE, handler: onCloudRestore }),
+      webServer.register({ kind: 'exact', path: CLOUD_RESTORE_START_ROUTE, handler: onCloudRestoreStart }),
+      webServer.register({ kind: 'exact', path: CLOUD_RESTORE_STATUS_ROUTE, handler: onCloudRestoreStatus }),
+      webServer.register({ kind: 'exact', path: CLOUD_CANCEL_ROUTE, handler: onCloudCancel }),
     ]
     return () => {
       clearInterval(timer)

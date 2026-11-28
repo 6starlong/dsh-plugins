@@ -31,7 +31,7 @@ export function DisclosureRow({ label, description, open, onToggle, actionLabel,
           }, 'control'),
         ],
       }, 'head'),
-      open ? jsx('div', { className: 'dsh-backup-disclosure-body', children }, 'body') : null,
+      jsx('div', { className: 'dsh-backup-disclosure-body' + (open ? '' : ' is-hidden'), children }, 'body'),
     ],
   }, 'row')
 }

@@ -13,6 +13,9 @@ export const BACKUP_CLOUD_LIST_ROUTE = '/api/starlong/dsh-backup/cloud/list'
 export const BACKUP_CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
 export const BACKUP_CLOUD_UPLOAD_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/upload-status'
 export const BACKUP_CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
+export const BACKUP_CLOUD_RESTORE_START_ROUTE = '/api/starlong/dsh-backup/cloud/restore-start'
+export const BACKUP_CLOUD_RESTORE_STATUS_ROUTE = '/api/starlong/dsh-backup/cloud/restore-status'
+export const BACKUP_CLOUD_CANCEL_ROUTE = '/api/starlong/dsh-backup/cloud/cancel'
 
 /** 把根绝对路径端点挂到页面 base 下，兼容带路径前缀的反向代理。 */
 export function resolveApiUrl(path) {
