@@ -124,4 +124,16 @@ span.dsh-backup-tree-action{cursor:default}
 .dsh-backup-restore-result{margin-top:12px}
 .dsh-backup-restore-summary{display:block;opacity:.8;font-size:12px;line-height:1.5}
 .dsh-backup-restart{margin:6px 0 0;color:var(--dsw-alias-state-warn-primary,#f59e0b);font-size:12px}
+/* 云端恢复选择器：与设置行同密度，选中态用底色区分。 */
+.dsh-backup-cloud-picker{margin:12px 0 0;padding:12px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05))}
+.dsh-backup-cloud-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.dsh-backup-cloud-title{font-size:13px;font-weight:600}
+.dsh-backup-cloud-empty{margin:8px 0;padding:18px 0;text-align:center;opacity:.6;font-size:12px}
+.dsh-backup-cloud-list{list-style:none;margin:0;padding:0;max-height:220px;overflow-y:auto}
+.dsh-backup-cloud-item{margin:0;padding:0;border-radius:6px}
+.dsh-backup-cloud-item.is-selected{background:var(--dsw-alias-bg-layer-3,rgba(128,128,128,.12))}
+.dsh-backup-cloud-item-main{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dsh-backup-cloud-item-main:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08))}
+.dsh-backup-cloud-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
+.dsh-backup-cloud-meta{flex:none;opacity:.65;font-size:12px;font-variant-numeric:tabular-nums}
 `

@@ -9,6 +9,9 @@ export const BACKUP_VERIFY_ROUTE = '/api/starlong/dsh-backup/verify'
 export const BACKUP_RESTORE_STREAM_ROUTE = '/api/starlong/dsh-backup/restore-stream'
 export const BACKUP_UPLOAD_ROUTE = '/api/starlong/dsh-backup/upload'
 export const BACKUP_TEST_ROUTE = '/api/starlong/dsh-backup/test'
+export const BACKUP_CLOUD_LIST_ROUTE = '/api/starlong/dsh-backup/cloud/list'
+export const BACKUP_CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
+export const BACKUP_CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
 
 /** 把根绝对路径端点挂到页面 base 下，兼容带路径前缀的反向代理。 */
 export function resolveApiUrl(path) {

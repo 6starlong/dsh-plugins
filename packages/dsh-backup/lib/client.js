@@ -189,7 +189,25 @@ window.__ModuleLoader__.load({
         backupProxyPlaceholder: '留空跟随系统代理设置，如 http://host:port',
         backupCloudUpload: '上传到云端',
         backupCloudRestore: '从云端恢复',
-        backupCloudPending: '云端同步接口待接入',
+        backupCloudList: '云端备份',
+        backupCloudEmpty: '云端暂无备份',
+        backupCloudLoading: '读取云端备份…',
+        backupCloudReload: '刷新',
+        backupCloudUploading: '上传中…',
+        backupCloudUploaded: '已上传 {name}（{size}）',
+        backupCloudRestoring: '恢复中…',
+        backupCloudRestored: '云端备份已还原',
+        backupCloudSelect: '选择',
+        backupCloudConfirm: '恢复选中备份',
+        backupCloudCancel: '取消',
+        backupCloudTime: '备份时间',
+        backupCloudViaDirect: '直连',
+        backupCloudViaProxy: '代理',
+        backupCloudTransport: '走{mode}（直连 {direct} / 代理 {proxy}）',
+        backupCloudPruned: '，清理 {count} 份旧备份',
+        backupCloudNeedConfig: '请先配置目标仓库与令牌',
+        backupCloudBadRepo: '仓库地址格式应为 owner/repo',
+        backupCloudSummary: '新增 {added} 个文件，覆盖 {overwritten} 个',
         backupProxyTest: '测试',
         backupProxyTesting: '测试中…',
         backupProxyTimeout: '超时',
@@ -327,6 +345,18 @@ window.__ModuleLoader__.load({
     .dsh-backup-restore-result{margin-top:12px}
     .dsh-backup-restore-summary{display:block;opacity:.8;font-size:12px;line-height:1.5}
     .dsh-backup-restart{margin:6px 0 0;color:var(--dsw-alias-state-warn-primary,#f59e0b);font-size:12px}
+    /* 云端恢复选择器：与设置行同密度，选中态用底色区分。 */
+    .dsh-backup-cloud-picker{margin:12px 0 0;padding:12px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05))}
+    .dsh-backup-cloud-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+    .dsh-backup-cloud-title{font-size:13px;font-weight:600}
+    .dsh-backup-cloud-empty{margin:8px 0;padding:18px 0;text-align:center;opacity:.6;font-size:12px}
+    .dsh-backup-cloud-list{list-style:none;margin:0;padding:0;max-height:220px;overflow-y:auto}
+    .dsh-backup-cloud-item{margin:0;padding:0;border-radius:6px}
+    .dsh-backup-cloud-item.is-selected{background:var(--dsw-alias-bg-layer-3,rgba(128,128,128,.12))}
+    .dsh-backup-cloud-item-main{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+    .dsh-backup-cloud-item-main:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08))}
+    .dsh-backup-cloud-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
+    .dsh-backup-cloud-meta{flex:none;opacity:.65;font-size:12px;font-variant-numeric:tabular-nums}
     `
 
     // ---- fields.jsx ----
@@ -429,6 +459,44 @@ window.__ModuleLoader__.load({
       })
     }
 
+    // ---- components/CloudPicker.jsx ----
+
+
+    /** 云端恢复选择器：列出远端备份，选中后交给服务端还原流程。 */
+    function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes, formatTime }) {
+      if (!open) return null
+      const list = Array.isArray(items) ? items : []
+      return jsxs('div', {
+        className: 'dsh-backup-cloud-picker', role: 'dialog', 'aria-label': t('backupCloudList'),
+        children: [
+          jsxs('div', { className: 'dsh-backup-cloud-head', children: [
+            jsx('span', { className: 'dsh-backup-cloud-title', children: t('backupCloudList') }, 'title'),
+            jsx(Button, { variant: 'ghost', size: 'sm', disabled: loading || busy, onClick: onReload, children: t('backupCloudReload') }, 'reload'),
+          ] }, 'head'),
+          loading
+            ? jsx('p', { className: 'dsh-backup-cloud-empty', children: t('backupCloudLoading') }, 'loading')
+            : list.length === 0
+              ? jsx('p', { className: 'dsh-backup-cloud-empty', children: t('backupCloudEmpty') }, 'empty')
+              : jsx('ul', { className: 'dsh-backup-cloud-list', children: list.map(item => jsx('li', {
+                  className: 'dsh-backup-cloud-item' + (selected === item.assetId ? ' is-selected' : ''),
+                  children: jsxs('button', {
+                    type: 'button', className: 'dsh-backup-cloud-item-main', disabled: busy,
+                    onClick: () => onSelect(item.assetId),
+                    children: [
+                      jsx('span', { className: 'dsh-backup-cloud-name', children: item.name }, 'name'),
+                      jsx('span', { className: 'dsh-backup-cloud-meta', children: (formatTime(item.createdAt) || item.name.slice(0, -4)) + ' · ' + formatBytes(item.size) }, 'meta'),
+                    ],
+                  }, 'pick'),
+                }, 'item-' + item.assetId)) }, 'list'),
+          error ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: error }, 'error') : null,
+          jsxs('div', { className: 'dsh-backup-restore-actions', children: [
+            jsx(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: onClose, children: t('backupCloudCancel') }, 'cancel'),
+            jsx(Button, { variant: 'outline', size: 'sm', disabled: busy || selected == null || list.length === 0, onClick: onConfirm, children: busy ? t('backupCloudRestoring') : t('backupCloudConfirm') }, 'confirm'),
+          ] }, 'actions'),
+        ],
+      }, 'cloud-picker')
+    }
+
     // ---- components/DisclosureRow.jsx ----
 
 
@@ -479,6 +547,9 @@ window.__ModuleLoader__.load({
     const BACKUP_RESTORE_STREAM_ROUTE = '/api/starlong/dsh-backup/restore-stream'
     const BACKUP_UPLOAD_ROUTE = '/api/starlong/dsh-backup/upload'
     const BACKUP_TEST_ROUTE = '/api/starlong/dsh-backup/test'
+    const BACKUP_CLOUD_LIST_ROUTE = '/api/starlong/dsh-backup/cloud/list'
+    const BACKUP_CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
+    const BACKUP_CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
 
     /** 把根绝对路径端点挂到页面 base 下，兼容带路径前缀的反向代理。 */
     function resolveApiUrl(path) {
@@ -517,6 +588,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---- BackupPanel.jsx ----
+
 
 
 
@@ -602,14 +674,77 @@ window.__ModuleLoader__.load({
       const [cloudError, setCloudError] = useState('')
       const [proxyTesting, setProxyTesting] = useState(false)
       const [proxyTestResult, setProxyTestResult] = useState(null)
+      const [cloudPickerOpen, setCloudPickerOpen] = useState(false)
+      const [cloudItems, setCloudItems] = useState([])
+      const [cloudLoading, setCloudLoading] = useState(false)
+      const [cloudSelected, setCloudSelected] = useState(null)
+      const [cloudNotice, setCloudNotice] = useState('')
       const proxyInputRef = useRef(null)
       const cloudBusy = cloudUploading || cloudRestoring
+      const currentProxy = () => proxyInputRef.current?.value?.trim() || ''
+      const cloudTransportLabel = info => {
+        const via = info?.mode === 'proxy' ? t('backupCloudViaProxy') : t('backupCloudViaDirect')
+        const fmt = ms => ms == null ? '—' : ms + 'ms'
+        return t('backupCloudTransport').replace('{mode}', via).replace('{direct}', fmt(info?.directMs)).replace('{proxy}', fmt(info?.proxyMs))
+      }
+      const loadCloudList = async () => {
+        setCloudLoading(true)
+        setCloudNotice('')
+        setCloudError('')
+        try {
+          const data = await request(BACKUP_CLOUD_LIST_ROUTE, { proxy: currentProxy() })
+          setCloudItems(data.items || [])
+          setCloudSelected(null)
+          setCloudNotice(cloudTransportLabel(data.transport))
+        } catch (e) {
+          setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
+          setCloudItems([])
+        } finally {
+          setCloudLoading(false)
+        }
+      }
+      const runCloudRestore = async () => {
+        if (cloudSelected === null || cloudRestoring) return
+        setCloudRestoring(true)
+        setCloudError('')
+        try {
+          const data = await request(BACKUP_CLOUD_RESTORE_ROUTE, { assetId: cloudSelected, proxy: currentProxy() })
+          const summary = t('backupCloudSummary').replace('{added}', String(data.written ?? 0)).replace('{overwritten}', String(data.overwritten ?? 0))
+          setCloudNotice(t('backupCloudRestored') + '：' + summary + '。' + t('backupRestoreRestart'))
+          setCloudPickerOpen(false)
+        } catch (e) {
+          setCloudError(e?.code === 'password' ? t('backupPasswordWrong') : (e?.message || ''))
+        } finally {
+          setCloudRestoring(false)
+        }
+      }
       const runCloud = async kind => {
         if (cloudBusy) return
-        const setBusy = kind === 'upload' ? setCloudUploading : setCloudRestoring
-        setBusy(true)
         setCloudError('')
-        try { setCloudError(t('backupCloudPending')) } finally { setBusy(false) }
+        setCloudNotice('')
+        if (kind === 'restore') {
+          if (!String(state.repo || '').trim() || !String(state.token || '').trim()) {
+            setCloudError(t('backupCloudNeedConfig'))
+            return
+          }
+          setCloudPickerOpen(true)
+          await loadCloudList()
+          return
+        }
+        if (!String(state.repo || '').trim() || !String(state.token || '').trim()) {
+          setCloudError(t('backupCloudNeedConfig'))
+          return
+        }
+        setCloudUploading(true)
+        try {
+          const data = await request(BACKUP_CLOUD_UPLOAD_ROUTE, { proxy: currentProxy() })
+          const extra = Number(data.removed) > 0 ? t('backupCloudPruned').replace('{count}', String(data.removed)) : ''
+          setCloudNotice(t('backupCloudUploaded').replace('{name}', data.name).replace('{size}', formatBytes(data.bytes)) + extra + ' · ' + cloudTransportLabel(data.transport))
+        } catch (e) {
+          setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
+        } finally {
+          setCloudUploading(false)
+        }
       }
       const runProxyTest = async () => {
         if (proxyTesting) return
@@ -618,7 +753,7 @@ window.__ModuleLoader__.load({
         try {
           const proxy = proxyInputRef.current?.value?.trim() || ''
           const data = await request(BACKUP_TEST_ROUTE, { proxy })
-          const fmt = r => r?.ms != null ? r.ms + 'ms' : (r?.error === 'timeout' ? t('backupProxyTimeout') : (r?.error ? t('backupProxyFailed') + '（' + r.error + '）' : t('backupProxyFailed')))
+          const fmt = r => r?.ms != null ? r.ms + 'ms' : (r?.error === 'timeout' ? t('backupProxyTimeout') : (r?.error ? t('backupProxyFailed') + ' (' + r.error + ')' : t('backupProxyFailed')))
           const proxyPart = t('backupProxyVia') + ' ' + (data.proxyConfigured ? fmt(data.proxy) : t('backupProxyNoProxy'))
           setProxyTestResult(proxyPart + ' · ' + t('backupProxyDirect') + ' ' + fmt(data.direct))
         } catch (e) {
@@ -1071,8 +1206,8 @@ window.__ModuleLoader__.load({
                           jsx(SyncInput, { label: t('backupRepo'), value: state.repo, placeholder: t('backupRepoDesc'), disabled: !state.writable, onCommit: props.setBackupRepo }, 'repo-input'),
                         ] }, 'repo-field'),
                         jsxs('div', { className: 'dsh-backup-restore-field', children: [
-                          jsx('span', { className: 'dsh-backup-restore-label', children: 'Token' }, 'token-label'),
-                          jsx(SyncInput, { label: 'Token', type: 'password', value: state.token, placeholder: t('backupTokenPlaceholder'), disabled: !state.writable, onCommit: props.setBackupToken }, 'token-input'),
+                          jsx('span', { className: 'dsh-backup-restore-label', children: '令牌' }, 'token-label'),
+                          jsx(SyncInput, { label: '令牌', type: 'password', value: state.token, placeholder: t('backupTokenPlaceholder'), disabled: !state.writable, onCommit: props.setBackupToken }, 'token-input'),
                         ] }, 'token-field'),
                         jsxs('div', { className: 'dsh-backup-restore-field', children: [
                           jsx('span', { className: 'dsh-backup-restore-label', children: t('backupPassword') }, 'password-label'),
@@ -1086,14 +1221,22 @@ window.__ModuleLoader__.load({
                       ],
                     }, 'fields'),
                     proxyTestResult ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: proxyTestResult }, 'proxy-test-result') : null,
-                    cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
+                    cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
+                    !cloudPickerOpen && cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
                     jsx('div', {
                       className: 'dsh-backup-restore-actions',
                       children: [
-                        jsx(Button, { variant: 'ghost', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('restore'), children: t('backupCloudRestore') }, 'cloud-restore'),
-                        jsx(Button, { variant: 'outline', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('upload'), children: t('backupCloudUpload') }, 'cloud-upload'),
+                        jsx(Button, { variant: 'ghost', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('restore'), children: cloudRestoring ? t('backupCloudRestoring') : t('backupCloudRestore') }, 'cloud-restore'),
+                        jsx(Button, { variant: 'outline', size: 'sm', disabled: cloudBusy || !state.writable, onClick: () => runCloud('upload'), children: cloudUploading ? t('backupCloudUploading') : t('backupCloudUpload') }, 'cloud-upload'),
                       ],
                     }, 'cloud-actions'),
+                    cloudPickerOpen ? jsx(CloudPicker, {
+                      t, open: cloudPickerOpen, items: cloudItems, loading: cloudLoading,
+                      error: cloudError, selected: cloudSelected, busy: cloudBusy,
+                      onSelect: setCloudSelected, onConfirm: runCloudRestore,
+                      onClose: () => setCloudPickerOpen(false), onReload: loadCloudList,
+                      formatBytes, formatTime: formatBackupTime,
+                    }, 'cloud-picker') : null,
                   ],
                 }, 'sync-inline'),
               ],

@@ -9,7 +9,7 @@ import { z } from './schema.js'
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile().description('启用 DSH 备份模块'),
   repo: z.string().default('').volatile().description('GitHub 目标仓库'),
-  token: z.string().default('').volatile().description('GitHub Token'),
+  token: z.string().default('').volatile().description('GitHub 令牌'),
   password: z.string().default('').volatile().description('备份加密口令'),
   proxy: z.string().default('').volatile().description('下载代理地址'),
   autoBackupHours: z.number().step(1).min(0).max(168).default(0).volatile().description('自动备份间隔小时，0 为关闭'),

@@ -21,8 +21,9 @@ DSH 备份模块：按黑名单规则扫描 `~/.dsh`，把需要保留的配置�
 | 增量还原 | 校验通过后才写盘：同名文件以备份为准覆盖，备份里没有的原样保留，依赖目录整棵跳过，全程不删除；会话投影缓存随 `storages` 入包，还原后标题不丢；`storages/workspace.json` 通过 DSH 官方 workspaceRegistry 实时同步运行态（保留当前默认工作区，按路径复用或创建工作区、备份会话覆盖冲突归属、按会话 cwd 并入已有工作区、不补建缺失目录）；zip 含 workspace.json 且非 dryRun 时没有官方注册表则拒绝还原，提示 workspaceRegistry unavailable；只读文件字节一致则跳过、不一致则临时解锁写回并恢复只读属性；按上传的临时 zip 还原（兼容 `backups` 内文件名） |
 | 依赖补齐 | 导出时把各 profile 的 `package.json` 依赖写进 `_manifest.json`；还原末尾用 DSH 内置 pnpm 对有依赖的 profile 执行一次 `install`，有锁文件加 `--frozen-lockfile`；完成后需重启 DSH 生效。进度由服务端按文件写入、依赖安装、完成三阶段实时推送，安装结束才打勾 |
 | 防滚雪球 | 备份产物 zip 硬排除，优先于任何勾选与正则；名称匹配的预设 JSON 强制注入包内，勾选与否都带 |
-| 访问控制 | 十一个路由只认本机回环，除下载外均校验约定头与同源；预设名与下载文件名走白名单，包内相对路径仍拒绝越界 |
+| 访问控制 | 十四个路由只认本机回环，除下载外均校验约定头与同源；预设名与下载文件名走白名单，包内相对路径仍拒绝越界 |
 | 导入选包 | 点「导入 ZIP」调系统文件选择器选任意目录的 zip，字节经本地回环流式上传为临时文件，按绝对路径校验并还原，结束即删；不依赖被会话接管的 `pathFor` |
+| 云端同步 | 手动上传/恢复走 GitHub Release 附件（单文件不受仓库 100 MiB 限制）；按配置代理或并发测速选路，恢复时列远端备份供选择，超出保留份数的旧 Release 自动清理 |
 
 ## 判定顺序
 
@@ -40,7 +41,8 @@ DSH 备份模块：按黑名单规则扫描 `~/.dsh`，把需要保留的配置�
 
 | 文件 | 职责 |
 |---|---|
-| `lib/index.js` | 装配模块，注册 export/download/tree/preset/reveal/versions/verify/restore/restore-stream/upload/test 十一个本地路由，含自动备份调度 |
+| `lib/index.js` | 装配模块，注册 export/download/tree/preset/reveal/versions/verify/restore/restore-stream/upload/test/cloud-list/cloud-upload/cloud-restore 十四个路由，含自动备份调度 |
+| `lib/github.js` | GitHub Release REST 客户端：代理决策、CONNECT 隧道、流式上传/下载附件 |
 | `lib/rules.js` | 默认词表、匹配器、扫描树、目录树描述与统计 |
 | `lib/zip.js` | 零依赖 ZIP 读写（store 模式，单包上限 4 GiB），含解析校验用的 readZip |
 | `lib/config.js` | 配置 schema，全部 volatile 立即生效 |
@@ -61,15 +63,19 @@ DSH 备份模块：按黑名单规则扫描 `~/.dsh`，把需要保留的配置�
 | `/api/starlong/dsh-backup/restore-stream` | 与 restore 同参，服务端用 SSE 按文件写入、依赖安装、完成推送真实阶段；安装完成才发 done，前端据此推进步骤 |
 | `/api/starlong/dsh-backup/upload` | 接收本地 zip 字节，流式写临时文件并返回绝对路径，校验/还原结束即删 |
 | `/api/starlong/dsh-backup/test` | 并发测速直连与代理两条线，各自返回延迟或超时/失败原因，供「测试连接」展示 |
+| `/api/starlong/dsh-backup/cloud/list` | 列出云端 Release 备份附件，按创建时间倒序 |
+| `/api/starlong/dsh-backup/cloud/upload` | 导出 zip 后建 Release 上传附件，并按保留份数清理旧备份 |
+| `/api/starlong/dsh-backup/cloud/restore` | 按 assetId 下载附件到临时文件，校验后增量还原，结束即删 |
 
 ## 配置
 
 设置页「备份同步」卡片的总开关控制整个模块；`repo`、`token`、口令、`proxy` 用于 GitHub Release 同步。
+`proxy` 为空时，每次云端操作先并发测直连与系统代理，取更快的一条；`proxy` 非空时直接用该地址走 HTTP CONNECT 隧道。附件上传与下载均为流式，不整包进内存。
 `autoBackupHours` 为自动备份间隔（0/1/6/24/168 小时，0 关闭），`retention` 为保留份数（3/7/14），`preset` 记录当前选中的命名预设（空串为内置默认规则），手动导出与自动备份都按它走；选择入口在「备份清单」行右侧，打开面板自动回读。三者均只在本机 DSH 运行期间生效，关闭期间不补跑。
 
 ## 待办
 
-- [ ] GitHub Release 上传与恢复（待接接口，含云端备份选择器）
+- [x] GitHub Release 上传与恢复（含云端备份选择器）
 - [x] 密钥加密（口令非空时按 WinZip AES AE-2 加密全部条目，还原时验证口令解密；空口令与自动备份仍为明文包）
 - [x] 备份完整性校验（SHA256 清单，下载后先验再还原）
 - [x] 本地备份轮换与保留份数

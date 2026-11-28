@@ -7,10 +7,12 @@ import { chmod, mkdir, open, readFile, readdir, stat, unlink, writeFile } from '
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
-import { request as httpRequest } from 'node:http'
-import { request as httpsRequest } from 'node:https'
-import { connect as tlsConnect } from 'node:tls'
 import { buildMatcher, dshHome, describeChildren, scanTree, DEFAULT_PRESET } from './rules.js'
+import {
+  chooseTransport, createRelease, deleteRelease, describeTransport,
+  downloadReleaseAsset, listReleases, measureDirect, measureProxy, pickBackups,
+  planRetention, releaseTag, systemProxy, uploadReleaseAsset, validateRepo,
+} from './github.js'
 import { checkVerifier } from './crypto.js'
 import { peekAesVerifier, readZip, writeZip } from './zip.js'
 
@@ -37,80 +39,13 @@ const RESTORE_ROUTE = '/api/starlong/dsh-backup/restore'
 const RESTORE_STREAM_ROUTE = '/api/starlong/dsh-backup/restore-stream'
 const UPLOAD_ROUTE = '/api/starlong/dsh-backup/upload'
 const TEST_ROUTE = '/api/starlong/dsh-backup/test'
+const CLOUD_LIST_ROUTE = '/api/starlong/dsh-backup/cloud/list'
+const CLOUD_UPLOAD_ROUTE = '/api/starlong/dsh-backup/cloud/upload'
+const CLOUD_RESTORE_ROUTE = '/api/starlong/dsh-backup/cloud/restore'
 const UPLOAD_PREFIX = 'dsh-backup-upload-'
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 const PROFILE_NAME = /^[A-Za-z0-9_-]{1,64}$/
 const PLUGIN_INSTALL_TIMEOUT_MS = 10 * 60 * 1000
-
-/** 直连探测用 node:https，绕开进程环境变量里的代理，确保测到的是真实直连。 */
-function measureDirect(targetUrl, timeoutMs) {
-  return new Promise(resolve => {
-    const target = new URL(targetUrl)
-    const started = Date.now()
-    let settled = false
-    const finish = result => { if (settled) return; settled = true; resolve(result) }
-    const req = httpsRequest({
-      host: target.hostname,
-      port: Number(target.port) || 443,
-      path: target.pathname || '/',
-      method: 'GET',
-      timeout: timeoutMs,
-      headers: { Host: target.hostname, 'User-Agent': 'dsh-backup' },
-    }, res => {
-      res.resume()
-      finish({ ms: Date.now() - started })
-    })
-    req.on('timeout', () => { req.destroy(); finish({ error: 'timeout' }) })
-    req.on('error', error => finish({ error: error?.message || String(error) }))
-    req.end()
-  })
-}
-
-function systemProxy() {
-  return process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || ''
-}
-
-function measureProxy(proxyUrl, targetUrl, timeoutMs) {
-  return new Promise(resolve => {
-    let proxy, target
-    const normalized = /^[a-z][a-z0-9+.-]*:\/\//i.test(proxyUrl) ? proxyUrl : 'http://' + proxyUrl
-    try { proxy = new URL(normalized); target = new URL(targetUrl) }
-    catch { resolve({ error: 'bad proxy url' }); return }
-    if (proxy.protocol !== 'http:' && proxy.protocol !== 'https:') { resolve({ error: 'unsupported proxy protocol' }); return }
-    const started = Date.now()
-    let settled = false
-    const finish = result => { if (settled) return; settled = true; resolve(result) }
-    const headers = {}
-    if (proxy.username || proxy.password) {
-      const auth = decodeURIComponent(proxy.username) + ':' + decodeURIComponent(proxy.password)
-      headers['proxy-authorization'] = 'Basic ' + Buffer.from(auth).toString('base64')
-    }
-    const requester = proxy.protocol === 'https:' ? httpsRequest : httpRequest
-    const req = requester({
-      host: proxy.hostname,
-      port: Number(proxy.port) || (proxy.protocol === 'https:' ? 443 : 80),
-      method: 'CONNECT',
-      path: target.hostname + ':' + (target.port || 443),
-      headers,
-      timeout: timeoutMs,
-    })
-    req.on('timeout', () => req.destroy())
-    req.on('error', error => finish({ error: error?.message || String(error) }))
-    req.on('connect', (res, socket) => {
-      if (res.statusCode !== 200) { socket.destroy(); finish({ error: 'proxy ' + res.statusCode }); return }
-      const tls = tlsConnect({ socket, servername: target.hostname }, () => {
-        tls.write('GET ' + (target.pathname || '/') + ' HTTP/1.1\r\nHost: ' + target.hostname + '\r\nConnection: close\r\nUser-Agent: dsh-backup\r\n\r\n')
-      })
-      tls.setTimeout(timeoutMs, () => tls.destroy())
-      tls.on('error', error => finish({ error: error?.message || String(error) }))
-      tls.on('data', () => {
-        tls.destroy()
-        finish({ ms: Date.now() - started })
-      })
-    })
-    req.end()
-  })
-}
 
 /** volatile 代理取真实值。 */
 function unwrap(raw, fallback) {
@@ -559,6 +494,27 @@ function readPassword(body) {
   return typeof body?.password === 'string' ? body.password : ''
 }
 
+/** 云端操作优先用请求里当前输入框的代理值，回落 volatile 配置；口令同理。 */
+function cloudProxy(body, section) {
+  if (typeof body?.proxy === 'string' && body.proxy.trim() !== '') return body.proxy.trim()
+  const raw = unwrap(section.proxy, '')
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function cloudPassword(body, section) {
+  if (typeof body?.password === 'string') return body.password
+  const raw = unwrap(section.password, '')
+  return typeof raw === 'string' ? raw : ''
+}
+
+/** 仓库名与 Token 只从配置读，不经请求体传递。 */
+function cloudCredentials(section) {
+  const repo = validateRepo(unwrap(section.repo, ''))
+  const rawToken = unwrap(section.token, '')
+  const token = typeof rawToken === 'string' ? rawToken.trim() : ''
+  return { repo, token }
+}
+
 /**
  * 增量还原：只写备份包里的文件，同名覆盖，不删除原有文件，依赖目录整棵跳过。
  * 校验不通过时一个字节都不写；dryRun 只返回将要写入的路径。
@@ -662,7 +618,7 @@ function safeRel(value) {
 }
 
 /**
- * 装配模块。只注册导出/下载/树/预设/打开目录/版本/校验/还原/流式还原/上传路由；开关关闭时不注册。
+ * 装配模块。注册本地导出/还原与云端 Release 同步路由；开关关闭时不注册。
  * @param {import('@deepseek-ai/cordis').Context} ctx - 宿主上下文。
  * @param {unknown} config - 套件 config。
  */
@@ -814,6 +770,102 @@ export function apply(ctx, config) {
       sendJson(response, 200, { ok: true, direct, proxy, proxyConfigured: Boolean(proxyUrl) })
     }
 
+    /** 云端路由与写操作同等级鉴权；配置缺失时不发任何网络请求。 */
+    const cloudGuard = (request, response) => {
+      if (rejectByConnection(ctx, request, response)) return null
+      if (!isTrustedExport(request)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return null }
+      const { repo, token } = cloudCredentials(section)
+      if (token === '') {
+        sendJson(response, 400, { ok: false, code: 'config', error: '请先配置目标仓库与 GitHub 令牌' })
+        return null
+      }
+      if (repo === null) {
+        const raw = unwrap(section.repo, '')
+        const empty = typeof raw !== 'string' || raw.trim() === ''
+        sendJson(response, 400, { ok: false, code: empty ? 'config' : 'repo', error: empty ? '请先配置目标仓库与 GitHub 令牌' : '仓库地址格式应为 owner/repo' })
+        return null
+      }
+      return { repo, token }
+    }
+
+    /** 列云端备份：按 Release 附件筛选，时间倒序返回，供恢复选择器展示。 */
+    const onCloudList = async (request, response) => {
+      const body = await readJsonBody(request) ?? {}
+      const cfg = cloudGuard(request, response)
+      if (cfg === null) return
+      try {
+        const transport = await chooseTransport(cloudProxy(body, section))
+        const releases = await listReleases(transport, cfg.repo, cfg.token)
+        sendJson(response, 200, { ok: true, items: pickBackups(releases), transport: describeTransport(transport) })
+      } catch (error) {
+        ctx.logger?.warn?.('[dsh-plugins] 云端备份列表失败：' + (error?.message || String(error)))
+        sendJson(response, 502, { ok: false, error: error?.message || String(error) })
+      }
+    }
+
+    /** 上传到云端：先按配置或测速结果选路，导出一份 zip 后建 Release 并流式上传附件。 */
+    const onCloudUpload = async (request, response) => {
+      const body = await readJsonBody(request) ?? {}
+      const cfg = cloudGuard(request, response)
+      if (cfg === null) return
+      const home = dshHome()
+      let transport = null
+      let releaseId = null
+      try {
+        transport = await chooseTransport(cloudProxy(body, section))
+        const preset = typeof body?.preset === 'string' && body.preset !== '' ? body.preset : String(unwrap(section.preset, '') ?? '')
+        const named = await loadNamed(home, preset)
+        const options = mergeOptions(body, named)
+        const backup = await createBackup(home, options, ctx, preset, null, cloudPassword(body, section))
+        const filePath = join(home, EXPORT_DIR, backup.name)
+        const release = await createRelease(transport, cfg.repo, cfg.token, releaseTag(backup.name), backup.name)
+        releaseId = release?.id ?? null
+        const asset = await uploadReleaseAsset(transport, cfg.repo, cfg.token, release.id, filePath, backup.name)
+        const releases = await listReleases(transport, cfg.repo, cfg.token)
+        const removed = planRetention(pickBackups(releases), unwrap(section.retention, 7))
+        for (const id of removed) await deleteRelease(transport, cfg.repo, cfg.token, id).catch(() => {})
+        await pruneBackups(home, unwrap(section.retention, 7))
+        sendJson(response, 200, {
+          ok: true, name: backup.name, bytes: backup.bytes,
+          releaseId: release.id, assetId: asset.assetId, removed: removed.length,
+          transport: describeTransport(transport),
+        })
+      } catch (error) {
+        if (transport !== null && releaseId !== null) await deleteRelease(transport, cfg.repo, cfg.token, releaseId).catch(() => {})
+        ctx.logger?.warn?.('[dsh-plugins] 云端上传失败：' + (error?.message || String(error)))
+        sendJson(response, 502, { ok: false, error: error?.message || String(error) })
+      }
+    }
+
+    /** 从云端恢复：下载选中附件到临时 zip，校验后走本地增量还原，结束即删。 */
+    const onCloudRestore = async (request, response) => {
+      const body = await readJsonBody(request) ?? {}
+      const cfg = cloudGuard(request, response)
+      if (cfg === null) return
+      const assetId = Number(body?.assetId)
+      if (!Number.isSafeInteger(assetId) || assetId <= 0) {
+        return sendJson(response, 400, { ok: false, error: 'bad assetId' })
+      }
+      const home = dshHome()
+      const tmp = join(tmpdir(), UPLOAD_PREFIX + randomUUID() + '.zip')
+      let payload, status
+      try {
+        const transport = await chooseTransport(cloudProxy(body, section))
+        const releases = await listReleases(transport, cfg.repo, cfg.token)
+        if (!pickBackups(releases).some(item => item.assetId === assetId)) throw new Error('云端备份不存在')
+        await downloadReleaseAsset(transport, cfg.repo, cfg.token, assetId, tmp)
+        payload = await restoreBackup(tmp, home, body?.dryRun === true, undefined, ctx, cloudPassword(body, section))
+        status = payload.ok ? 200 : 409
+      } catch (error) {
+        ctx.logger?.warn?.('[dsh-plugins] 云端恢复失败：' + (error?.message || String(error)))
+        status = 502
+        payload = { ok: false, error: error?.message || String(error) }
+      } finally {
+        await unlink(tmp).catch(() => {})
+      }
+      sendJson(response, status, payload)
+    }
+
     /** 校验备份包：只认约定头与回环同源，支持本地绝对路径或 backups 内文件名，返回缺失/不符清单。 */
     const onVerify = async (request, response) => {
       if (rejectByConnection(ctx, request, response)) return
@@ -961,6 +1013,9 @@ export function apply(ctx, config) {
       webServer.register({ kind: 'exact', path: RESTORE_STREAM_ROUTE, handler: onRestoreStream }),
       webServer.register({ kind: 'exact', path: UPLOAD_ROUTE, handler: onUpload }),
       webServer.register({ kind: 'exact', path: TEST_ROUTE, handler: onTest }),
+      webServer.register({ kind: 'exact', path: CLOUD_LIST_ROUTE, handler: onCloudList }),
+      webServer.register({ kind: 'exact', path: CLOUD_UPLOAD_ROUTE, handler: onCloudUpload }),
+      webServer.register({ kind: 'exact', path: CLOUD_RESTORE_ROUTE, handler: onCloudRestore }),
     ]
     return () => {
       clearInterval(timer)
