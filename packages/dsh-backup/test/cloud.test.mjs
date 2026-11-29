@@ -90,6 +90,15 @@ describe('云端路由', () => {
     }
     cleanup()
   })
+  it('独立安装的扁平 config 也能读到仓库与令牌', async () => {
+    const { handlers, cleanup } = setup({ repo: 'bad repo', token: 't' }, { flat: true })
+    const response = res()
+    await handlers[CLOUD_LIST](req(CLOUD_LIST), response)
+    // 仓库非法但非空，说明字段确实读到了；读不到会退化成 code 'config'。
+    expect(response.out.status).toBe(400)
+    expect(response.out.payload.code).toBe('repo')
+    cleanup()
+  })
   it('无约定头返回 403', async () => {
     const { handlers, cleanup } = setup()
     const response = res()

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 // 预设名要当文件名，12 个字符够区分，与服务端 PRESET_NAME 上限保持一致。
@@ -13,6 +13,14 @@ export function PresetSelect({ t, presets, presetName, onSelect, onRefresh, onRe
   // 正在改名的预设名，空串表示没有在编辑；改名输入框就地出现在该选项行里。
   const [editing, setEditing] = useState('')
   const [draft, setDraft] = useState('')
+  const rootRef = useRef(null)
+  // 只用页面内的按下事件关闭菜单：窗口失焦（切到别的应用、点开控制台）时不应收起。
+  useEffect(() => {
+    if (!open) return undefined
+    const onPointerDown = ev => { if (!rootRef.current?.contains(ev.target)) setOpen(false) }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
 
   const cancelRename = () => { setEditing(''); setDraft('') }
   /** 点 ✎ 进入改名；已在改同一个时再点一次即提交，等价于回车。 */
@@ -33,7 +41,7 @@ export function PresetSelect({ t, presets, presetName, onSelect, onRefresh, onRe
 
   return jsxs('div', {
     className: 'dsh-backup-select',
-    onBlur: ev => { if (!ev.currentTarget.contains(ev.relatedTarget)) setOpen(false) },
+    ref: rootRef,
     children: [
       jsxs('button', {
         type: 'button', className: 'dsh-backup-select-trigger',

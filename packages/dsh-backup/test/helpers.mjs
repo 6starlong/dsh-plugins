@@ -6,11 +6,12 @@ import { BACKUP_TOKEN_HEADER } from '../src/client/api.js'
 /**
  * 由调用方传入 apply，本模块不静态导入入口文件：
  * 需要 mock 依赖的测试必须先装 mock 再动态导入入口，静态导入会提前执行。
- * 假宿主把注册的路由收进 handlers；config 合并进 'dsh-backup' 配置段，
+ * 假宿主把注册的路由收进 handlers；config 默认合并进 'dsh-backup' 配置段，
+ * flat 为 true 时按独立安装的形态直接平铺（loader 把条目 config 原样传入）。
  * reject 模拟官方鉴权裁决，workspaceRegistry 供工作区相关路由取用。
  */
 export function setupWith(apply) {
-  return function setup(config = {}, { reject, workspaceRegistry } = {}) {
+  return function setup(config = {}, { reject, workspaceRegistry, flat = false } = {}) {
     const handlers = {}
     const webServer = { register: ({ path, handler }) => { handlers[path] = handler; return () => {} } }
     let dispose
@@ -20,7 +21,7 @@ export function setupWith(apply) {
       connection: { requestRejection: reject ?? (() => undefined) },
       logger: { debug() {}, warn() {}, info() {} },
     }
-    apply(ctx, { 'dsh-backup': { enabled: true, ...config } })
+    apply(ctx, flat ? { enabled: true, ...config } : { 'dsh-backup': { enabled: true, ...config } })
     return { handlers, cleanup: () => dispose?.() }
   }
 }

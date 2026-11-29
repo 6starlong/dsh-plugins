@@ -2,7 +2,7 @@
  * 零依赖 ZIP writer：store 模式（不压缩），备份内容多已压缩，deflate 收益极低。
  * 单文件走 Buffer，避免流式 CRC 的复杂度；ZIP64 不实现，单包上限 4 GiB。
  * 口令非空时每个条目按 WinZip AES AE-2 加密，7-Zip / WinZip 可直接输口令解开；空口令保持旧明文包格式。
- * @module dsh-plugins/dsh-backup/zip
+ * @module dsh-backup/zip
  */
 import { open, readFile } from 'node:fs/promises'
 import { decryptEntry, encryptEntry } from './crypto.js'

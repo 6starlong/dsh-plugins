@@ -4,7 +4,7 @@
  * 设置页靠插件导出的 Config schema 渲染表单，而 schema 必须用真的 schemastery
  * 构建出来。包随 DSH 一起分发，插件以 link 或独立 node_modules 安装时解析规则
  * 不保证覆盖到它，所以这里显式兜底：先按普通模块解析，再按 DSH 安装位置找。
- * @module dsh-disk-cleanup/schema
+ * @module dsh-backup/schema
  */
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'

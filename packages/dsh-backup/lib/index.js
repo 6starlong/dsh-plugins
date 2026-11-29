@@ -1,6 +1,6 @@
 /**
  * DSH 备份模块：按规则预设扫描 ~/.dsh 并导出 zip。
- * @module dsh-plugins/dsh-backup/index
+ * @module dsh-backup/index
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
@@ -18,8 +18,9 @@ import { peekAesVerifier, readZip, writeZip } from './zip.js'
 
 export { Config } from './config.js'
 
-export const name = 'dsh-plugins-dsh-backup'
-export const inject = []
+export const name = '@6starlong/dsh-backup'
+// 独立安装时 apply 早于 webServer 服务就绪，声明依赖让宿主等它挂好再装配，否则整组路由都不会注册。
+export const inject = ['webServer']
 
 const SECTION = 'dsh-backup'
 const EXPORT_ROUTE = '/api/starlong/dsh-backup/export'
@@ -59,9 +60,14 @@ function unwrap(raw, fallback) {
   return raw === undefined || raw === null ? fallback : raw
 }
 
+/**
+ * 取本模块配置段。套件里配置按段嵌套在 config['dsh-backup']；
+ * 独立安装时 loader 把本条目 config 原样交给 apply，是扁平的一层。
+ */
 function readSection(config) {
-  const section = config !== null && typeof config === 'object' ? config[SECTION] : undefined
-  return section !== null && typeof section === 'object' ? section : {}
+  if (config === null || typeof config !== 'object') return {}
+  const section = config[SECTION]
+  return section !== null && typeof section === 'object' ? section : config
 }
 
 function requestHost(request) {
@@ -287,7 +293,7 @@ export async function installProfilePlugins(home, profiles, runner = runInstallC
 async function createBackup(home, options, ctx, preset, outDirOverride, password = '') {
   const matcher = buildMatcher(DEFAULT_PRESET, options.regex)
   const scanned = await scanTree(home, matcher, count => {
-    ctx.logger?.debug?.('[dsh-plugins] 备份扫描 ' + count + ' 项')
+    ctx.logger?.debug?.('[dsh-backup] 备份扫描 ' + count + ' 项')
   }, options.overrides)
   const outDir = typeof outDirOverride === 'string' && outDirOverride !== '' ? outDirOverride : join(home, EXPORT_DIR)
   await mkdir(outDir, { recursive: true })
@@ -658,7 +664,10 @@ export function apply(ctx, config) {
   ctx.effect(() => {
     let webServer
     try { webServer = ctx.get?.('webServer') ?? ctx.webServer } catch { webServer = undefined }
-    if (!webServer || typeof webServer.register !== 'function') return () => {}
+    if (!webServer || typeof webServer.register !== 'function') {
+      ctx.logger?.warn?.('[dsh-backup] 宿主没有提供 webServer，备份路由未注册')
+      return () => {}
+    }
 
     const onExport = async (request, response) => {
       if (rejectByConnection(ctx, request, response)) return
@@ -673,7 +682,7 @@ export function apply(ctx, config) {
         if (dir === null) await pruneBackups(home, unwrap(section.retention, 7))
         sendJson(response, 200, { ok: true, ...result })
       } catch (error) {
-        ctx.logger?.warn?.('[dsh-plugins] 备份导出失败：' + (error?.message || String(error)))
+        ctx.logger?.warn?.('[dsh-backup] 备份导出失败：' + (error?.message || String(error)))
         sendJson(response, 500, { ok: false, error: error?.message || String(error) })
       }
     }
@@ -718,7 +727,7 @@ export function apply(ctx, config) {
           : { nodes: await describeChildren(home, rel, matcher, options.overrides), stats: null }
         sendJson(response, 200, { ok: true, path: rel, nodes: result.nodes, stats: result.stats, presets: await listNamed(home) })
       } catch (error) {
-        ctx.logger?.warn?.('[dsh-plugins] 备份树扫描失败：' + (error?.message || String(error)))
+        ctx.logger?.warn?.('[dsh-backup] 备份树扫描失败：' + (error?.message || String(error)))
         sendJson(response, 500, { ok: false, error: error?.message || String(error) })
       }
     }
@@ -788,7 +797,7 @@ export function apply(ctx, config) {
         await mkdir(dir, { recursive: true })
         const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
         const child = spawn(command, [dir], { detached: true, stdio: 'ignore' })
-        child.on?.('error', error => ctx.logger?.warn?.('[dsh-plugins] 打开备份目录失败：' + (error?.message || String(error))))
+        child.on?.('error', error => ctx.logger?.warn?.('[dsh-backup] 打开备份目录失败：' + (error?.message || String(error))))
         child.unref?.()
         sendJson(response, 200, { ok: true, path: dir })
       } catch (error) {
@@ -870,7 +879,7 @@ export function apply(ctx, config) {
         const releases = await listReleases(transport, cfg.repo, cfg.token)
         sendJson(response, 200, { ok: true, items: pickBackups(releases) })
       } catch (error) {
-        ctx.logger?.warn?.('[dsh-plugins] 云端备份列表失败：' + (error?.message || String(error)))
+        ctx.logger?.warn?.('[dsh-backup] 云端备份列表失败：' + (error?.message || String(error)))
         sendJson(response, 502, { ok: false, error: error?.message || String(error) })
       }
     }
@@ -932,7 +941,7 @@ export function apply(ctx, config) {
         } catch (error) {
           if (transport !== null && releaseId !== null) await deleteRelease(transport, cfg.repo, cfg.token, releaseId).catch(() => {})
           if (transport !== null && createdTag !== null) await deleteTag(transport, cfg.repo, cfg.token, createdTag).catch(() => {})
-          if (error?.code !== 'CANCELED') ctx.logger?.warn?.('[dsh-plugins] 云端上传失败：' + (error?.message || String(error)))
+          if (error?.code !== 'CANCELED') ctx.logger?.warn?.('[dsh-backup] 云端上传失败：' + (error?.message || String(error)))
           update({ status: 'failed', error: error?.message || String(error), finishedAt: new Date().toISOString() })
         } finally {
           if (cloudUploadAbort === abort) cloudUploadAbort = null
@@ -988,7 +997,7 @@ export function apply(ctx, config) {
           cacheValid = false
         }
       } catch (error) {
-        if (error?.code !== 'CANCELED') ctx.logger?.warn?.('[dsh-plugins] 云端恢复失败：' + (error?.message || String(error)))
+        if (error?.code !== 'CANCELED') ctx.logger?.warn?.('[dsh-backup] 云端恢复失败：' + (error?.message || String(error)))
         status = 502
         payload = { ok: false, error: error?.message || String(error), code: error?.code || '' }
       }
@@ -1136,7 +1145,7 @@ export function apply(ctx, config) {
         payload = await restoreBackup(filePath, home, body?.dryRun === true, undefined, ctx, readPassword(body))
         status = payload.ok ? 200 : 409
       } catch (error) {
-        ctx.logger?.warn?.('[dsh-plugins] 还原失败：' + (error?.message || String(error)))
+        ctx.logger?.warn?.('[dsh-backup] 还原失败：' + (error?.message || String(error)))
         status = 500
         payload = { ok: false, error: error?.message || String(error) }
       } finally {
@@ -1171,7 +1180,7 @@ export function apply(ctx, config) {
         if (payload.ok) emit('done', { ok: true, result: payload })
         else emit('error', { error: payload.error || '还原失败', code: payload.code, result: payload })
       } catch (error) {
-        ctx.logger?.warn?.('[dsh-plugins] 还原失败：' + (error?.message || String(error)))
+        ctx.logger?.warn?.('[dsh-backup] 还原失败：' + (error?.message || String(error)))
         emit('error', { error: error?.message || String(error) })
       } finally {
         if (uploaded) await unlink(filePath).catch(() => {})
@@ -1196,9 +1205,9 @@ export function apply(ctx, config) {
         const named = await loadNamed(home, presetName)
         await createBackup(home, { overrides: named?.overrides ?? {}, regex: named?.regex ?? '' }, ctx, presetName)
         await pruneBackups(home, unwrap(section.retention, 7))
-        ctx.logger?.info?.('[dsh-plugins] 自动备份完成')
+        ctx.logger?.info?.('[dsh-backup] 自动备份完成')
       } catch (error) {
-        ctx.logger?.warn?.('[dsh-plugins] 自动备份失败：' + (error?.message || String(error)))
+        ctx.logger?.warn?.('[dsh-backup] 自动备份失败：' + (error?.message || String(error)))
       } finally {
         running = false
       }
@@ -1231,5 +1240,5 @@ export function apply(ctx, config) {
       clearInterval(timer)
       for (const dispose of disposers) { try { dispose?.() } catch {} }
     }
-  }, 'dsh-plugins 备份导出路由')
+  }, 'dsh-backup 备份导出路由')
 }

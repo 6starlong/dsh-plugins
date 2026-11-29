@@ -1,6 +1,7 @@
-import { DirectCardController } from './form.js'
+import { DirectCardController, useStore } from './form.js'
 import { MESSAGES } from './messages.js'
 import { BackupPanel } from './BackupPanel.jsx'
+import { BackupSettingsPage } from './SettingsPage.jsx'
 import { BACKUP_CSS } from './styles.js'
 import { NS, DEFAULT_REPO, DEFAULT_TOKEN, DEFAULT_PASSWORD, DEFAULT_PROXY, DEFAULT_AUTO_BACKUP_HOURS, DEFAULT_RETENTION, DEFAULT_PRESET } from './constants.js'
 
@@ -9,7 +10,6 @@ export class BackupCardController {
   /** @param {object} scope - 已收敛到 dsh-backup 段的配置表单。 */
   constructor(scope) {
     this.card = new DirectCardController(scope, {
-      enabled: { type: 'boolean', default: true },
       repo: { type: 'string', default: DEFAULT_REPO },
       token: { type: 'string', default: DEFAULT_TOKEN },
       password: { type: 'string', default: DEFAULT_PASSWORD },
@@ -52,10 +52,14 @@ export function create(ctx, scope) {
   const t = ctx.locale.bind(NS)
   const card = new BackupCardController(scope)
   const injected = card.inject()
+  const { hooks, ...actions } = injected
   return {
     Component: BackupPanel,
+    Page: BackupSettingsPage,
     t,
     inject: () => injected,
+    // 独立设置页要的是 props 而不是宿主 hook 表，这里把同一份快照包成 React hook。
+    page: () => ({ t, useBackupCard: selector => useStore(hooks.backupCard, selector), ...actions }),
     dispose: () => card.dispose(),
   }
 }

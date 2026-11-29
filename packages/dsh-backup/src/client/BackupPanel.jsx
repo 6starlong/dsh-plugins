@@ -108,9 +108,11 @@ export function BackupPanel(props) {
       const data = await request(BACKUP_CLOUD_LIST_ROUTE, { proxy: currentProxy() })
       setCloudItems(data.items || [])
       setCloudSelected(null)
+      return true
     } catch (e) {
       setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
       setCloudItems([])
+      return false
     } finally {
       setCloudLoading(false)
     }
@@ -145,9 +147,10 @@ export function BackupPanel(props) {
         setCloudError(t('backupCloudNeedConfig'))
         return
       }
+      // 列表拿不到就只留行内错误，不弹空壳弹层。
+      if (!await loadCloudList()) return
       setCloudClosing(false)
       setCloudPickerOpen(true)
-      await loadCloudList()
       return
     }
     if (!String(state.repo || '').trim() || !String(state.token || '').trim()) {
@@ -638,7 +641,7 @@ export function BackupPanel(props) {
                 cloudNotice ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-text-in', role: 'status', children: cloudNotice }, 'cloud-notice') : null,
                 cloudTask && cloudTask.status === 'running' ? jsx('p', { className: 'dsh-backup-restore-hint dsh-backup-cloud-stage', role: 'status', children: cloudStageText() + ' · ' + t('backupCloudStageHint') }, 'cloud-stage') : null,
                 cloudTask && cloudTask.status !== 'running' ? jsx('p', { className: 'dsh-backup-cloud-stage ' + (cloudTask.status === 'failed' ? 'dsh-backup-restore-error' : 'dsh-backup-restore-hint'), role: cloudTask.status === 'failed' ? 'alert' : 'status', children: cloudStageText() }, 'cloud-result') : null,
-                !cloudPickerOpen && cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
+                cloudError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: cloudError }, 'cloud-error') : null,
                 jsx('div', {
                   className: 'dsh-backup-restore-actions',
                   children: [
@@ -649,7 +652,7 @@ export function BackupPanel(props) {
                 }, 'cloud-actions'),
                 cloudPickerOpen ? jsx(CloudPicker, {
                   t, open: cloudPickerOpen, items: cloudItems, loading: cloudLoading,
-                  error: cloudError, selected: cloudSelected, busy: cloudBusy,
+                  selected: cloudSelected, busy: cloudBusy,
                   onSelect: setCloudSelected, onConfirm: runCloudRestore,
                   onClose: closeCloudPicker, onReload: loadCloudList,
                   closing: cloudClosing,
@@ -746,7 +749,7 @@ export function BackupPanel(props) {
           children: backingUp ? t('backupExporting') : t('backupBackupNow'),
         }, 'backup-now'),
       }, 'version-row'),
-      error ? jsx('p', { className: 'dsh-backup-form-note', role: 'alert', style: { ...STYLE.hint, color: '#f87171' }, children: t('backupError') + '：' + error }, 'error') : null,
+      error ? jsx('p', { className: 'dsh-backup-form-note', role: 'alert', style: { ...STYLE.hint, color: 'var(--dsw-alias-state-error-primary, #f87171)' }, children: t('backupError') + '：' + error }, 'error') : null,
     ],
   })
 }

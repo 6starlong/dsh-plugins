@@ -1,6 +1,7 @@
 /** 备份模块文案：由备份包自己注册，根包不再持有备份文案。 */
 export const MESSAGES = {
   zh: {
+    backupPage: '备份同步',
     backupSync: 'GitHub 同步',
     backupRepo: '目标仓库',
     backupRepoDesc: 'owner/repo 格式，如 username/backups',
@@ -67,7 +68,7 @@ export const MESSAGES = {
     backupRestoreSummary: '新增 {added} 个文件，覆盖 {overwritten} 个，安装 {installed} 个插件，已合并工作区归属。',
     backupRestorePluginFailed: '，{count} 个安装失败',
     backupConfigure: '配置',
-    backupTokenPlaceholder: 'GitHub 个人访问令牌（PAT），需仓库读写权限，用于 Release 上传与下载',
+    backupTokenPlaceholder: 'GitHub 个人访问令牌（PAT）',
     backupProxy: '代理',
     backupProxyPlaceholder: '留空不指定代理，如 http://host:port',
     backupCloudUpload: '上传到云端',

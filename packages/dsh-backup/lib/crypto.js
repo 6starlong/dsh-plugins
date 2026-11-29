@@ -1,7 +1,7 @@
 /**
  * WinZip AES AE-2 兼容加解密（256 位密钥）。
  * 备份 zip 每个条目独立加密，7-Zip / WinZip 可直接输口令解开。
- * @module dsh-plugins/dsh-backup/crypto
+ * @module dsh-backup/crypto
  */
 import { createCipheriv, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto'
 

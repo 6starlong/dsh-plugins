@@ -2,7 +2,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /** 云端恢复选择器：列出远端备份，选中后交给服务端还原流程。 */
-export function CloudPicker({ t, open, items, loading, error, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes, closing }) {
+export function CloudPicker({ t, open, items, loading, selected, onSelect, onConfirm, onClose, onReload, busy, formatBytes, closing }) {
   if (!open) return null
   const list = Array.isArray(items) ? items : []
   return jsxs('div', {
@@ -27,7 +27,6 @@ export function CloudPicker({ t, open, items, loading, error, selected, onSelect
                 ],
               }, 'pick'),
             }, 'item-' + item.assetId)) }, 'list'),
-      error ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: error }, 'error') : null,
       jsxs('div', { className: 'dsh-backup-restore-actions', children: [
         jsx(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: onClose, children: t('backupCloudCancel') }, 'cancel'),
         jsx(Button, { variant: 'outline', size: 'sm', disabled: busy || selected == null || list.length === 0, onClick: onConfirm, children: busy ? t('backupCloudRestoring') : t('backupCloudConfirm') }, 'confirm'),
