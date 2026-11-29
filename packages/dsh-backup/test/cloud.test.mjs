@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'bun:test'
-import { BACKUP_TOKEN_HEADER } from '../src/client/api.js'
 import {
   chooseTransport, fallbackTransport, pickBackups, planRetention,
   releaseTag, validateRepo,
 } from '../lib/github.js'
+import { BACKUP_TOKEN_HEADER } from '../src/client/api.js'
 import { apply } from '../lib/index.js'
+import { req, res, setupWith } from './helpers.mjs'
+
+const setup = setupWith(apply)
 
 const CLOUD_LIST = '/api/starlong/dsh-backup/cloud/list'
 const CLOUD_UPLOAD = '/api/starlong/dsh-backup/cloud/upload'
@@ -13,42 +16,6 @@ const CLOUD_RESTORE = '/api/starlong/dsh-backup/cloud/restore'
 const CLOUD_RESTORE_START = '/api/starlong/dsh-backup/cloud/restore-start'
 const CLOUD_RESTORE_STATUS = '/api/starlong/dsh-backup/cloud/restore-status'
 const CLOUD_CANCEL = '/api/starlong/dsh-backup/cloud/cancel'
-
-function setup(config = {}) {
-  const handlers = {}
-  const webServer = { register: ({ path, handler }) => { handlers[path] = handler; return () => {} } }
-  let dispose
-  const ctx = {
-    effect: fn => { dispose = fn(); return () => dispose?.() },
-    get: key => (key === 'webServer' ? webServer : undefined),
-    connection: { requestRejection: () => undefined },
-    logger: { debug() {}, warn() {}, info() {} },
-  }
-  apply(ctx, { 'dsh-backup': { enabled: true, ...config } })
-  return { handlers, cleanup: () => dispose?.() }
-}
-
-function req(route, body = {}, headers = {}) {
-  const listeners = {}
-  return {
-    headers: { host: '127.0.0.1:51234', 'sec-fetch-site': 'same-origin', [BACKUP_TOKEN_HEADER]: '1', ...headers },
-    socket: { remoteAddress: '127.0.0.1' },
-    url: route,
-    on: (ev, cb) => {
-      ;(listeners[ev] ||= []).push(cb)
-      if (ev === 'end') queueMicrotask(() => {
-        const payload = JSON.stringify(body)
-        for (const data of listeners.data || []) data(payload)
-        for (const end of listeners.end || []) end()
-      })
-    },
-  }
-}
-
-function res() {
-  const out = { status: null, payload: null }
-  return { out, writeHead: status => { out.status = status }, end: data => { out.payload = data ? JSON.parse(data.toString()) : null } }
-}
 
 describe('GitHub Release 纯函数', () => {
   it('仓库名白名单', () => {

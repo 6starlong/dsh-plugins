@@ -5,56 +5,14 @@ import { join } from 'node:path'
 import { apply } from '../lib/index.js'
 import { checkVerifier, decryptEntry, encryptEntry } from '../lib/crypto.js'
 import { peekAesVerifier, readZip, writeZip } from '../lib/zip.js'
+import { homeSandbox, req, res, setupWith } from './helpers.mjs'
+
+const setup = setupWith(apply)
 
 const EXPORT = '/api/starlong/dsh-backup/export'
 const VERIFY = '/api/starlong/dsh-backup/verify'
 
-function setup() {
-  const handlers = {}
-  const webServer = { register: ({ path, handler }) => { handlers[path] = handler; return () => {} } }
-  let dispose
-  const ctx = {
-    effect: fn => { dispose = fn(); return () => dispose?.() },
-    get: key => (key === 'webServer' ? webServer : undefined),
-    connection: { requestRejection: () => undefined },
-    logger: { debug() {}, warn() {}, info() {} },
-  }
-  apply(ctx, { 'dsh-backup': { enabled: true } })
-  return { handlers, cleanup: () => dispose?.() }
-}
-
-function req(route, body = {}) {
-  const listeners = {}
-  return {
-    headers: { host: '127.0.0.1:51234', 'sec-fetch-site': 'same-origin', 'x-starlong-backup': '1' },
-    socket: { remoteAddress: '127.0.0.1' },
-    url: route,
-    on: (ev, cb) => {
-      ;(listeners[ev] ||= []).push(cb)
-      if (ev === 'end') queueMicrotask(() => {
-        const payload = JSON.stringify(body)
-        for (const data of listeners.data || []) data(payload)
-        for (const end of listeners.end || []) end()
-      })
-    },
-  }
-}
-
-function res() {
-  const out = { status: null, payload: null }
-  return { out, writeHead: status => { out.status = status }, end: data => { out.payload = data ? JSON.parse(data.toString()) : null } }
-}
-
-async function withHome(fn) {
-  const prev = process.env.DSH_HOME
-  const root = mkdtempSync(join(tmpdir(), 'dsh-backup-crypto-'))
-  process.env.DSH_HOME = root
-  try { return await fn(root) } finally {
-    if (prev === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = prev
-    rmSync(root, { recursive: true, force: true })
-  }
-}
+const withHome = homeSandbox('dsh-backup-crypto-')
 
 describe('WinZip AES AE-2 加解密', () => {
   it('单条目加解密 roundtrip，密文不含明文', () => {

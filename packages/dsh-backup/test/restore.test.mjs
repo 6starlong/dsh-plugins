@@ -1,46 +1,18 @@
 import { describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { apply, installProfilePlugins } from '../lib/index.js'
 import { readZip, writeZip } from '../lib/zip.js'
+import { homeSandbox, req, res, setupWith } from './helpers.mjs'
+
+const setup = setupWith(apply)
 
 const EXPORT = '/api/starlong/dsh-backup/export'
 const RESTORE = '/api/starlong/dsh-backup/restore'
 const RESTORE_STREAM = '/api/starlong/dsh-backup/restore-stream'
 const UPLOAD = '/api/starlong/dsh-backup/upload'
-
-function setup(registry) {
-  const handlers = {}
-  const webServer = { register: ({ path, handler }) => { handlers[path] = handler; return () => {} } }
-  let dispose
-  const ctx = {
-    effect: fn => { dispose = fn(); return () => dispose?.() },
-    get: key => (key === 'webServer' ? webServer : key === 'workspaceRegistry' ? registry : undefined),
-    connection: { requestRejection: () => undefined },
-    logger: { debug() {}, warn() {}, info() {} },
-  }
-  apply(ctx, { 'dsh-backup': { enabled: true } })
-  return { handlers, cleanup: () => dispose?.() }
-}
-
-function req(route, body = {}) {
-  const listeners = {}
-  return {
-    headers: { host: '127.0.0.1:51234', 'sec-fetch-site': 'same-origin', 'x-starlong-backup': '1' },
-    socket: { remoteAddress: '127.0.0.1' },
-    url: route,
-    on: (ev, cb) => {
-      ;(listeners[ev] ||= []).push(cb)
-      if (ev === 'end') queueMicrotask(() => {
-        const payload = JSON.stringify(body)
-        for (const data of listeners.data || []) data(payload)
-        for (const end of listeners.end || []) end()
-      })
-    },
-  }
-}
 
 function reqBinary(route, chunks) {
   return {
@@ -50,11 +22,6 @@ function reqBinary(route, chunks) {
     on() {},
     [Symbol.asyncIterator]: async function* () { yield* chunks },
   }
-}
-
-function res() {
-  const out = { status: null, payload: null }
-  return { out, writeHead: status => { out.status = status }, end: data => { out.payload = data ? JSON.parse(data.toString()) : null } }
 }
 
 function resSSE() {
@@ -75,16 +42,7 @@ function resSSE() {
   }
 }
 
-async function withHome(fn) {
-  const prev = process.env.DSH_HOME
-  const root = mkdtempSync(join(tmpdir(), 'dsh-backup-restore-'))
-  process.env.DSH_HOME = root
-  try { return await fn(root) } finally {
-    if (prev === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = prev
-    rmSync(root, { recursive: true, force: true })
-  }
-}
+const withHome = homeSandbox('dsh-backup-restore-')
 
 async function exportOnce(handlers) {
   const done = res()
@@ -396,7 +354,7 @@ describe('备份增量还原', () => {
           return ws
         },
       }
-      const { handlers, cleanup } = setup(registry)
+      const { handlers, cleanup } = setup({}, { workspaceRegistry: registry })
       try {
         const done = res()
         await handlers[RESTORE](req(RESTORE, { name }), done)

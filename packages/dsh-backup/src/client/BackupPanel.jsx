@@ -1,52 +1,23 @@
 import { useState, useEffect, useRef } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
-import { Button, FileTypeIcon, classifyFileType } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { STYLE } from './styles.js'
 import { SyncInput } from './fields.jsx'
+import { formatBytes, formatBackupTime } from './format.js'
 import { SettingRow } from './components/SettingRow.jsx'
-import { RestoreOverlay } from './components/RestoreOverlay.jsx'
 import { CloudPicker } from './components/CloudPicker.jsx'
 import { DisclosureRow } from './components/DisclosureRow.jsx'
+import { PresetSelect } from './components/PresetSelect.jsx'
+import { TreeSection } from './components/TreeSection.jsx'
+import { ExportSection } from './components/ExportSection.jsx'
+import { RestoreSection } from './components/RestoreSection.jsx'
 import { BACKUP_EXPORT_ROUTE, BACKUP_TOKEN_HEADER, BACKUP_TREE_ROUTE, BACKUP_PRESET_ROUTE, BACKUP_REVEAL_ROUTE, BACKUP_VERSIONS_ROUTE, BACKUP_VERIFY_ROUTE, BACKUP_RESTORE_STREAM_ROUTE, BACKUP_UPLOAD_ROUTE, BACKUP_TEST_ROUTE, BACKUP_CLOUD_LIST_ROUTE, BACKUP_CLOUD_UPLOAD_ROUTE, BACKUP_CLOUD_UPLOAD_STATUS_ROUTE, BACKUP_CLOUD_RESTORE_START_ROUTE, BACKUP_CLOUD_RESTORE_STATUS_ROUTE, BACKUP_CLOUD_CANCEL_ROUTE, resolveApiUrl } from './api.js'
 import { SegmentedControl } from './components/SegmentedControl.jsx'
 
-
-/** 体积显示：保留一位小数，避免长数字撑破布局。 */
-export function formatBytes(bytes) {
-  const n = Number(bytes) || 0
-  if (n < 1024) return n + ' B'
-  const units = ['KB', 'MB', 'GB', 'TB']
-  let value = n / 1024
-  let i = 0
-  while (value >= 1024 && i < units.length - 1) { value /= 1024; i++ }
-  return value.toFixed(1) + ' ' + units[i]
-}
-
-/** 最近备份时间：当天只显示时分，跨天显示完整日期时间。 */
-export function formatBackupTime(iso) {
-  if (!iso) return ''
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  const pad = n => String(n).padStart(2, '0')
-  const now = new Date()
-  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()
-  const hm = pad(date.getHours()) + ':' + pad(date.getMinutes())
-  return sameDay ? hm : date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + hm
-}
-
-/** 把内部规则名翻成人话；完整规则放 title 供排查。 */
-export function reasonLabel(reason) {
-  const s = String(reason || '')
-  const i = s.indexOf(':')
-  const key = i < 0 ? s : s.slice(0, i)
-  return {
-    override: '手动排除', glob: '自定义规则', regex: '自定义规则', clientDir: '客户端运行目录',
-    dependency: '依赖目录', pathSegment: '可再生目录',
-    extension: '可再生文件', namePattern: '临时或锁文件', backupArchive: '备份产物',
-  }[key] || '已排除'
-}
-
-/** 备份同步卡片：开关 + 目录树勾选 + 自定义排除规则 + 命名预设 + 本地导出。 */
+/**
+ * 备份同步卡片：持有全部面板状态与请求，渲染拆到 components/ 下的分区块组件。
+ * 云端任务与目录树、预设共享同一份状态，仍留在本组件内串联。
+ */
 export function BackupPanel(props) {
   const { t, useBackupCard } = props
   const state = useBackupCard(snapshot => snapshot)
@@ -58,10 +29,6 @@ export function BackupPanel(props) {
   const [regexDraft, setRegexDraft] = useState('')
   const [presets, setPresets] = useState([])
   const [presetName, setPresetName] = useState('')
-  const [presetOpen, setPresetOpen] = useState(false)
-  // 正在改名的预设名，空串表示没有在编辑；改名输入框就地出现在该选项行里。
-  const [presetEditing, setPresetEditing] = useState('')
-  const [presetRenameDraft, setPresetRenameDraft] = useState('')
   // 连续点击时闭包里的 presetName 还是旧值，落盘要读 ref，否则第一次自动建预设会被建两遍。
   const presetNameRef = useRef('')
   // 勾选与规则编辑可能同时触发保存，落盘串行排队并读最新规则，避免后到的旧内容覆盖先到的新内容。
@@ -215,13 +182,6 @@ export function BackupPanel(props) {
   const treeBoxRef = useRef(null)
   const [treeHeight, setTreeHeight] = useState(null)
   const toggleSection = key => setSectionOpen(prev => ({ ...prev, [key]: !prev[key] }))
-  const iconKindForRel = rel => {
-    for (const nodes of Object.values(treeData)) {
-      const node = (nodes || []).find(item => item.rel === rel)
-      if (node) return node.kind === 'directory' ? 'folder' : classifyFileType(node.name)
-    }
-    return classifyFileType(rel.split(/[\\/]/).pop() || rel)
-  }
 
   useEffect(() => {
     let cancelled = false
@@ -428,6 +388,15 @@ export function BackupPanel(props) {
   }
   const closeRestore = () => { setRestoreOpen(false) }
   const restoreBusy = restoreStarted && restorePhase < 3
+  /** 导入按钮：没选文件先提示，还原完成后变成重新导入。 */
+  const submitRestore = () => {
+    if (!restoreFileRef.current) {
+      setRestoreError(t('backupRestoreNeedFile'))
+      return
+    }
+    if (restorePhase === 3) { resetRestore(); return }
+    void runRestore()
+  }
   useEffect(() => {
     const active = state.preset || ''
     if (active && active !== presetName) {
@@ -521,21 +490,8 @@ export function BackupPanel(props) {
     await persistPreset(overrides, regexDraft)
     await reloadAll(overrides, regexDraft)
   }
-  // 预设名要当文件名，12 个字符够区分，与服务端 PRESET_NAME 上限保持一致。
-  const PRESET_NAME_MAX = 12
-  /** 点 ✎ 进入改名；已在改同一个时再点一次即提交，等价于回车。 */
-  const startRename = name => {
-    if (presetEditing === name) { void commitRename(); return }
-    setPresetEditing(name)
-    setPresetRenameDraft(name)
-  }
-  const cancelRename = () => { setPresetEditing(''); setPresetRenameDraft('') }
   /** 只改文件名，不切当前预设；改的是正在用的那个才需要把配置里的 preset 一起换掉。 */
-  const commitRename = async () => {
-    const from = presetEditing
-    // 只留字母、数字、下划线与连字符，其余（路径分隔符、标点、空格）在落盘前去掉。
-    const next = presetRenameDraft.replace(/[^\p{L}\p{N}_-]/gu, '').slice(0, PRESET_NAME_MAX)
-    if (!from || !next || next === from) return cancelRename()
+  const renamePreset = async (from, next) => {
     try {
       const data = await request(BACKUP_PRESET_ROUTE, { action: 'rename', name: from, nextName: next })
       setPresets(data.presets || [])
@@ -544,11 +500,9 @@ export function BackupPanel(props) {
         setPresetName(next)
         props.setBackupPreset?.(next)
       }
-      cancelRename()
     } catch (e) {
       // 同名或非法名直接放弃改名，输入框还原成原名，不额外报错。
-      if (e?.code === 'exists') return cancelRename()
-      setError(e?.message || '')
+      if (e?.code !== 'exists') setError(e?.message || '')
     }
   }
   const loadPreset = async name => {
@@ -585,7 +539,6 @@ export function BackupPanel(props) {
     try {
       const data = await request(BACKUP_PRESET_ROUTE, { action: 'delete', name: target })
       setPresets(data.presets || [])
-      if (presetEditing === target) cancelRename()
       // 删的是当前选中的预设才回落，删别的预设不影响正在用的规则。
       if (target !== presetName) return
       presetNameRef.current = ''
@@ -638,130 +591,13 @@ export function BackupPanel(props) {
     } catch (e) { setError(e?.message || '') }
     finally { setBackingUp(false) }
   }
-  const renderNode = (node, depth) => jsxs('div', {
-    key: node.rel,
-    className: 'dsh-backup-tree-item',
-    children: [
-      jsxs('div', {
-        className: 'dsh-backup-tree-row',
-        style: { paddingLeft: depth * 18 },
-        children: [
-          jsx('input', {
-            type: 'checkbox', checked: node.included,
-            ref: el => { if (el) el.indeterminate = !!node.partial },
-            onChange: () => toggleNode(node),
-            onClick: event => event.stopPropagation(),
-            'aria-label': node.rel,
-            title: node.partial ? '部分子项未纳入（复合态）' : undefined,
-          }, 'check'),
-          node.kind === 'directory'
-            ? jsxs('button', {
-              type: 'button',
-              className: 'dsh-backup-tree-action',
-              'aria-expanded': !!expanded[node.rel],
-              onClick: () => toggleExpand(node),
-              children: [
-                jsx(FileTypeIcon, { kind: 'folder', size: 14, className: 'dsh-backup-tree-icon' }, 'folder'),
-                jsx('span', {
-                  className: 'dsh-backup-tree-name',
-                  style: { opacity: node.included ? 1 : 0.55 },
-                  title: node.reason && !node.included ? node.rel + '\n' + reasonLabel(node.reason) : node.rel,
-                  children: node.name,
-                }, 'name'),
-              ],
-            }, 'label')
-            : jsxs('span', {
-              className: 'dsh-backup-tree-action',
-              'aria-disabled': true,
-              children: [
-                jsx(FileTypeIcon, { kind: classifyFileType(node.name), size: 14, className: 'dsh-backup-tree-file-icon' }, 'file-icon'),
-                jsx('span', {
-                  className: 'dsh-backup-tree-name',
-                  style: { opacity: node.included ? 1 : 0.55 },
-                  title: node.reason && !node.included ? node.rel + '\n' + reasonLabel(node.reason) : node.rel,
-                  children: node.name,
-                }, 'name'),
-              ],
-            }, 'label'),
-          jsx('span', { className: 'dsh-backup-tree-size', children: formatBytes(node.size) }, 'size'),
-        ],
-      }, 'row'),
-    ],
-  })
-  const renderTree = (nodes, depth) => (nodes || []).map(node => jsxs('div', {
-    key: node.rel,
-    children: [
-      renderNode(node, depth),
-      node.kind === 'directory' && expanded[node.rel] ? renderTree(treeData[node.rel], depth + 1) : null,
-    ],
-  }, 'branch'))
-  const presetControl = jsxs('div', {
-    className: 'dsh-backup-select',
-    onBlur: ev => { if (!ev.currentTarget.contains(ev.relatedTarget)) setPresetOpen(false) },
-    children: [
-      jsxs('button', {
-        type: 'button', className: 'dsh-backup-select-trigger',
-        'aria-haspopup': 'listbox', 'aria-expanded': presetOpen,
-        // 展开时顺手刷新清单，磁盘上新出现的预设不用等树扫描。
-        onClick: () => setPresetOpen(v => { if (!v) void refreshPresets(); return !v }),
-        children: [
-          jsx('span', { children: presetName || t('backupDefaultPreset') }, 'label'),
-          jsx('span', { className: 'dsh-backup-select-caret', children: '▾' }, 'caret'),
-        ],
-      }, 'trigger'),
-      presetOpen ? jsx('div', {
-        className: 'dsh-backup-select-menu', role: 'listbox',
-        children: [
-          jsx('div', {
-            key: '__default__', className: 'dsh-backup-select-row' + (!presetName ? ' is-selected' : ''),
-            children: jsx('button', {
-              type: 'button', role: 'option', 'aria-selected': !presetName,
-              className: 'dsh-backup-select-option',
-              onClick: () => { setPresetOpen(false); setPresetName(''); void loadPreset('') },
-              children: t('backupDefaultPreset'),
-            }, 'opt-default'),
-          }, 'row-default'),
-          ...presets.map(n => jsx('div', {
-            key: n, className: 'dsh-backup-select-row' + (n === presetName ? ' is-selected' : ''),
-            children: [
-              presetEditing === n
-                ? jsx('input', {
-                  type: 'text', className: 'dsh-backup-preset-rename', value: presetRenameDraft,
-                  'aria-label': t('backupPresetRename'), autoFocus: true, maxLength: PRESET_NAME_MAX,
-                  // 逐字过滤会打断中文输入法的组合态，这里只收原文，非法字符留到提交时清洗。
-                  onChange: e => setPresetRenameDraft(e.target.value),
-                  // 失焦即放弃改名，只有回车或再点一次 ✎ 才提交，避免误触改名。
-                  onBlur: () => cancelRename(),
-                  onKeyDown: e => {
-                    if (e.key === 'Enter') { e.preventDefault(); void commitRename() }
-                    if (e.key === 'Escape') { e.preventDefault(); cancelRename() }
-                  },
-                }, 'rename-input')
-                : jsx('button', {
-                  type: 'button', role: 'option', 'aria-selected': n === presetName,
-                  className: 'dsh-backup-select-option',
-                  onClick: () => { setPresetOpen(false); setPresetName(n); void loadPreset(n) },
-                  children: n,
-                }, 'opt-' + n),
-              // 按下图标时不抢走输入框焦点，否则先触发失焦提交、再按旧名字执行删除。
-              jsx('button', {
-                type: 'button', className: 'dsh-backup-preset-action', title: t('backupPresetRename'),
-                'aria-label': t('backupPresetRename'),
-                onMouseDown: e => e.preventDefault(),
-                onClick: () => startRename(n), children: '✎',
-              }, 'rename'),
-              jsx('button', {
-                type: 'button', className: 'dsh-backup-preset-action dsh-backup-danger-text', title: t('backupDeletePreset'),
-                'aria-label': t('backupDeletePreset'),
-                onMouseDown: e => e.preventDefault(),
-                onClick: () => { void deletePreset(n) }, children: '🗑',
-              }, 'delete'),
-            ],
-          }, 'row-' + n)),
-        ],
-      }, 'menu') : null,
-    ],
-  }, 'preset-select-control')
+  const presetControl = jsx(PresetSelect, {
+    t, presets, presetName,
+    onSelect: name => { setPresetName(name); void loadPreset(name) },
+    onRefresh: refreshPresets,
+    onRename: renamePreset,
+    onDelete: deletePreset,
+  }, 'preset-select')
   return jsxs('div', {
     className: 'dsh-backup-form',
     children: [
@@ -831,210 +667,36 @@ export function BackupPanel(props) {
         onToggle: () => toggleSection('tree'),
         actionLabel: sectionOpen.tree ? t('backupRestoreClose') : t('backupConfigure'),
         control: presetControl,
-        children: jsxs('div', {
-          className: 'dsh-backup-combined-body',
-          children: [
-            jsxs('div', {
-              className: 'dsh-backup-combined-section',
-              children: [
-                jsxs('div', {
-                  className: 'dsh-backup-tree-head',
-                  children: [
-                    jsxs('div', {
-                      className: 'dsh-backup-tree-head-actions',
-                      children: [
-                        jsx(Button, {
-                          variant: 'outline', size: 'sm', disabled: loading,
-                          onClick: () => reloadAll(overrides, regex),
-                          children: loading ? t('backupRefreshing') : t('backupRefresh'),
-                        }, 'refresh'),
-                      ],
-                    }, 'tree-actions'),
-                    jsx('span', { className: 'dsh-backup-tree-estimate', children: summary ? t('backupEstimate') + ' ' + formatBytes(summary.includeBytes) : t('backupEstimate') + ' …' }, 'estimate'),
-                  ],
-                }, 'tree-head'),
-                jsx('div', {
-                  className: 'dsh-backup-tree-box',
-                  ref: treeBoxRef,
-                  style: treeHeight !== null ? { height: treeHeight } : undefined,
-                  children: loading
-                    ? jsxs('div', { className: 'dsh-backup-tree-skeleton', 'aria-hidden': true, children: [70, 54, 76, 48, 62].map((w, i) => jsxs('div', { className: 'dsh-backup-tree-skeleton-row', children: [jsx('span', { className: 'dsh-backup-tree-skeleton-icon' }, 'icon'), jsx('span', { className: 'dsh-backup-tree-skeleton-line', style: { width: w + '%' } }, 'line')] }, 'sk-' + i)) }, 'skeleton')
-                    : (treeData[''] || []).length
-                      ? renderTree(treeData[''], 0)
-                      : jsxs('div', { className: 'dsh-backup-tree-empty', children: [jsx(FileTypeIcon, { kind: 'folder', size: 28, className: 'dsh-backup-tree-empty-icon' }, 'empty-icon'), jsx('span', { children: t('backupEmpty') }, 'empty-title'), jsx('span', { className: 'dsh-backup-tree-empty-hint', children: t('backupEmptyHint') }, 'empty-hint')] }, 'tree-empty'),
-                }, 'tree'),
-                Object.keys(overrides).length ? jsxs('div', {
-                  className: 'dsh-backup-tree-adjusted',
-                  children: Object.entries(overrides).map(([rel, inc]) => jsxs('div', {
-                    key: rel,
-                    className: 'dsh-backup-tree-adjusted-row',
-                    children: [
-                      jsx(FileTypeIcon, { kind: iconKindForRel(rel), size: 14, className: 'dsh-backup-tree-file-icon' }, 'adjusted-icon-' + rel),
-                      jsx('span', {
-                        title: rel,
-                        className: 'dsh-backup-tree-adjusted-name',
-                        children: rel,
-                      }, 'adjusted-rel-' + rel),
-                      jsx('span', {
-                        className: inc ? 'dsh-backup-tree-adjusted-state is-in' : 'dsh-backup-tree-adjusted-state is-out',
-                        children: inc ? t('backupInclude') : t('backupExclude'),
-                      }, 'adjusted-state-' + rel),
-                      jsx('button', {
-                        type: 'button', className: 'dsh-backup-tree-revert',
-                        disabled: loading,
-                        onClick: () => removeOverride(rel),
-                        children: t('backupRevert'),
-                      }, 'adjusted-revert-' + rel),
-                    ],
-                  }, 'adjusted-' + rel)),
-                }, 'adjusted-inline') : null,
-              ],
-            }, 'tree-section'),
-            jsxs('div', {
-              className: 'dsh-backup-regex-row',
-              children: [
-                jsx('div', { className: 'dsh-backup-regex-label', children: t('backupRegex') }, 'regex-label'),
-                jsxs('div', {
-                  className: 'dsh-backup-regex-control',
-                  children: [
-                    jsx('textarea', {
-                      value: regexDraft, rows: 2,
-                      'aria-label': t('backupRegex'), placeholder: t('backupRegexPlaceholder'),
-                      className: 'dsh-backup-regex-input',
-                      onChange: e => setRegexDraft(e.target.value),
-                    }, 'regex'),
-                    jsx(Button, {
-                      variant: 'outline', size: 'sm',
-                      disabled: loading || regexDraft === regex,
-                      onClick: () => { void commitRegex() },
-                      children: t('backupRegexApply'),
-                    }, 'regex-apply'),
-                  ],
-                }, 'regex-control'),
-              ],
-            }, 'regex-row'),
-          ],
-        }, 'combined-body'),
+        children: jsx(TreeSection, {
+          t, loading, summary, treeData, expanded, overrides, regex, regexDraft,
+          treeBoxRef, treeHeight,
+          onRefresh: () => reloadAll(overrides, regex),
+          onToggleNode: toggleNode,
+          onToggleExpand: toggleExpand,
+          onRemoveOverride: removeOverride,
+          onChangeRegex: setRegexDraft,
+          onApplyRegex: () => { void commitRegex() },
+        }, 'tree-section'),
       }, 'tree-disclosure'),
-      jsx(SettingRow, {
-        label: t('backupExportTitle'),
-        control: exportOpen
-          ? jsx(Button, { variant: 'ghost', size: 'sm', disabled: exporting, onClick: toggleExportRow, children: t('backupRestoreClose') }, 'close')
-          : jsx(Button, { variant: 'ghost', size: 'sm', onClick: toggleExportRow, children: t('backupExport') }, 'export'),
-      }, 'export-row'),
-      exportOpen ? jsxs('div', {
-        className: 'dsh-backup-restore-inline',
-        children: [
-          jsxs('div', {
-            className: 'dsh-backup-restore-fields',
-            children: [
-              jsx('div', {
-                className: 'dsh-backup-restore-field',
-                children: [
-                  jsx('span', { className: 'dsh-backup-restore-label', children: t('backupPassword') }, 'password-label'),
-                  jsx('input', {
-                    type: 'password',
-                    className: 'dsh-backup-restore-input',
-                    placeholder: t('backupPasswordPlaceholder'),
-                    value: exportPassword,
-                    disabled: exporting,
-                    onChange: event => setExportPassword(event.target.value),
-                  }, 'password-input'),
-                ],
-              }, 'password-field'),
-              jsx('div', {
-                className: 'dsh-backup-restore-field',
-                children: [
-                  jsx('span', { className: 'dsh-backup-restore-label', children: t('backupPasswordConfirm') }, 'confirm-label'),
-                  jsx('input', {
-                    type: 'password',
-                    className: 'dsh-backup-restore-input',
-                    placeholder: t('backupPasswordPlaceholder'),
-                    value: exportConfirm,
-                    disabled: exporting,
-                    onChange: event => setExportConfirm(event.target.value),
-                  }, 'confirm-input'),
-                ],
-              }, 'confirm-field'),
-            ],
-          }, 'fields'),
-          exportError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: exportError }, 'error') : null,
-          jsx('div', {
-            className: 'dsh-backup-restore-actions',
-            children: [
-              jsx(Button, { variant: 'ghost', size: 'sm', disabled: exporting, onClick: toggleExportRow, children: t('backupRestoreCancel') }, 'cancel'),
-              jsx(Button, {
-                variant: 'outline', size: 'sm', disabled: exporting || !state.writable,
-                onClick: confirmExport,
-                children: exporting ? t('backupExporting') : t('backupExport'),
-              }, 'export'),
-            ],
-          }, 'actions'),
-        ],
-      }, 'export-inline') : null,
-      jsx(SettingRow, {
-        label: t('backupImportTitle'),
-        control: restoreOpen
-          ? jsx(Button, { variant: 'ghost', size: 'sm', disabled: restoreBusy, onClick: toggleRestoreRow, children: t('backupRestoreClose') }, 'close')
-          : jsx(Button, { variant: 'ghost', size: 'sm', onClick: toggleRestoreRow, children: t('backupImportZip') }, 'import'),
-      }, 'import-row'),
-      restoreOpen ? jsxs('div', {
-        className: 'dsh-backup-restore-inline',
-        children: [
-          jsx('input', { ref: fileInputRef, type: 'file', accept: '.zip', style: { display: 'none' }, onChange: pickRestoreFile }, 'file-input'),
-          jsxs('div', {
-            className: 'dsh-backup-restore-fields',
-            children: [
-              jsx('div', {
-                className: 'dsh-backup-restore-field',
-                children: [
-                  jsx('span', { className: 'dsh-backup-restore-label', children: t('backupRestoreFile') }, 'label'),
-                  jsx('span', { className: 'dsh-backup-restore-value', title: restoreFileName || undefined, children: restoreFileName || t('backupRestoreUnselected') }, 'value'),
-                  jsx(Button, { variant: 'ghost', size: 'sm', disabled: restoreBusy, onClick: () => fileInputRef.current?.click(), children: t('backupRestoreChoose') }, 'choose'),
-                ],
-              }, 'file-field'),
-              jsx('div', {
-                className: 'dsh-backup-restore-field',
-                children: [
-                  jsx('span', { className: 'dsh-backup-restore-label', children: t('backupPassword') }, 'password-label'),
-                  jsx('input', {
-                    type: 'password',
-                    className: 'dsh-backup-restore-input',
-                    placeholder: t('backupPasswordPlaceholder'),
-                    value: restorePassword,
-                    disabled: restoreBusy,
-                    onChange: event => setRestorePassword(event.target.value),
-                  }, 'password-input'),
-                ],
-              }, 'password-field'),
-            ],
-          }, 'fields'),
-          jsx('p', { className: 'dsh-backup-restore-hint', children: t('backupRestoreBody') }, 'hint'),
-          !restoreStarted && restoreError ? jsx('p', { className: 'dsh-backup-restore-error', role: 'alert', children: restoreError }, 'pre-error') : null,
-          restoreStarted && restoreValidated ? jsx(RestoreOverlay, {
-            t, open: restoreOpen, phase: restorePhase,
-            result: restoreResult, error: restoreError, onClose: closeRestore,
-          }, 'restore-overlay') : null,
-          jsx('div', {
-            className: 'dsh-backup-restore-actions',
-            children: [
-              jsx(Button, { variant: 'ghost', size: 'sm', disabled: restoreBusy, onClick: closeRestore, children: t('backupRestoreCancel') }, 'cancel'),
-              jsx(Button, {
-                variant: 'outline', size: 'sm', disabled: restoreBusy,
-                onClick: () => {
-                  if (!restoreFileRef.current) {
-                    setRestoreError(t('backupRestoreNeedFile'))
-                    return
-                  }
-                  if (restorePhase === 3) { resetRestore(); return }
-                  void runRestore()
-                },
-                children: restorePhase === 3 ? t('backupReimport') : (restoreBusy ? t('backupRestoring') : t('backupImport')),
-              }, 'import'),
-            ],
-          }, 'footer'),
-        ],
-      }, 'restore-inline') : null,
+      jsx(ExportSection, {
+        t, writable: state.writable, exporting, open: exportOpen,
+        password: exportPassword, confirm: exportConfirm, error: exportError,
+        onToggle: toggleExportRow,
+        onChangePassword: setExportPassword,
+        onChangeConfirm: setExportConfirm,
+        onConfirm: confirmExport,
+        onCancel: toggleExportRow,
+      }, 'export-section'),
+      jsx(RestoreSection, {
+        t, open: restoreOpen, busy: restoreBusy, started: restoreStarted, validated: restoreValidated,
+        phase: restorePhase, result: restoreResult, error: restoreError,
+        fileName: restoreFileName, password: restorePassword, fileInputRef,
+        onToggle: toggleRestoreRow,
+        onPickFile: pickRestoreFile,
+        onPassword: setRestorePassword,
+        onClose: closeRestore,
+        onSubmit: submitRestore,
+      }, 'restore-section'),
       jsx(SettingRow, {
         label: t('backupAutoBackup'),
         description: t('backupAutoBackupDesc'),

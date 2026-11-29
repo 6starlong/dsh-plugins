@@ -115,11 +115,3 @@ export const z = new Proxy(inertZ(), {
     return typeof value === 'function' ? value.bind(source) : value
   },
 })
-
-/**
- * 判断真的 schemastery 是否已经就位。
- * @returns {boolean} 构建器来自真包时为 true。
- */
-export function schemaReady() {
-  return typeof loaded === 'function'
-}

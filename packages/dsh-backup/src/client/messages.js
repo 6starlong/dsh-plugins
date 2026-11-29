@@ -1,8 +1,6 @@
 /** 备份模块文案：由备份包自己注册，根包不再持有备份文案。 */
 export const MESSAGES = {
   zh: {
-    title: '备份同步',
-    description: '按目录勾选与规则打包 ~/.dsh 用户数据，支持命名预设并导出 zip。',
     backupSync: 'GitHub 同步',
     backupRepo: '目标仓库',
     backupRepoDesc: 'owner/repo 格式，如 username/backups',
@@ -89,16 +87,13 @@ export const MESSAGES = {
     backupCloudUploading: '上传中…',
     backupCloudRestored: '云端备份已还原',
     backupCloudRestoreFailed: '云端恢复失败：',
-    backupCloudSelect: '选择',
     backupCloudConfirm: '恢复选中备份',
     backupCloudCancel: '取消',
     backupCloudCanceled: '任务已取消',
-    backupCloudTime: '备份时间',
     backupCloudPruned: '，清理 {count} 份旧备份',
     backupCloudNeedConfig: '请先配置目标仓库与令牌',
     backupCloudBadRepo: '仓库地址格式应为 owner/repo',
     backupCloudStageHint: '任务在后台继续，可随时回来查看进度',
-    backupCloudSummary: '新增 {added} 个文件，覆盖 {overwritten} 个',
     backupProxyTest: '测试',
     backupProxyTesting: '测试中…',
     backupProxyTimeout: '超时',
