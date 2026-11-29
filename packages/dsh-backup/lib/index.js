@@ -29,7 +29,8 @@ const EXPORT_DIR = 'backups'
 const PRESET_DIR = join(EXPORT_DIR, 'presets')
 const PRESET_REL = EXPORT_DIR + '/presets'
 const ZIP_NAME = /^dsh-backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$/
-const PRESET_NAME = /^[A-Za-z0-9_-]{1,40}$/
+// 预设名直接当文件名，只禁路径分隔符与点号等危险字符；允许中文，上限 12 字符与界面输入框一致。
+const PRESET_NAME = /^[\p{L}\p{N}_-]{1,12}$/u
 const TREE_ROUTE = '/api/starlong/dsh-backup/tree'
 const PRESET_ROUTE = '/api/starlong/dsh-backup/preset'
 const REVEAL_ROUTE = '/api/starlong/dsh-backup/reveal'
@@ -615,6 +616,18 @@ async function listNamed(home) {
   } catch { return [] }
 }
 
+/** 首次编辑自动建预设：取已有 preset-N 的最大编号加一，编号只由磁盘状态决定。 */
+async function nextPresetName(home) {
+  let names
+  try { names = await readdir(join(home, PRESET_DIR)) } catch { return 'preset-1' }
+  let max = 0
+  for (const name of names) {
+    const match = /^preset-(\d+)\.json$/.exec(name)
+    if (match) max = Math.max(max, Number(match[1]))
+  }
+  return 'preset-' + (max + 1)
+}
+
 /** 相对路径白名单：拒绝绝对路径与 .. 段，供树展开使用。 */
 function safeRel(value) {
   const norm = String(value ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
@@ -723,15 +736,38 @@ export function apply(ctx, config) {
         return sendJson(response, 200, { ok: true, name: body.name, overrides: named.overrides, regex: named.regex })
       }
       const name = body?.name
-      if (typeof name !== 'string' || !PRESET_NAME.test(name)) return sendJson(response, 400, { ok: false, error: 'bad name' })
       const dir = join(home, PRESET_DIR)
       if (action === 'save') {
+        // 不传名称即首次编辑：服务端续号新建，前端只认返回的名字。
+        const target = typeof name === 'string' && name !== '' ? name : await nextPresetName(home)
+        if (!PRESET_NAME.test(target)) return sendJson(response, 400, { ok: false, error: 'bad name' })
         const overrides = body.overrides !== null && typeof body.overrides === 'object' ? body.overrides : {}
         const regex = typeof body.regex === 'string' ? body.regex.slice(0, 4096) : ''
         try {
           await mkdir(dir, { recursive: true })
-          await writeFile(join(dir, name + '.json'), JSON.stringify({ name, overrides, regex, savedAt: new Date().toISOString() }, null, 2))
-          return sendJson(response, 200, { ok: true, name, presets: await listNamed(home) })
+          await writeFile(join(dir, target + '.json'), JSON.stringify({ name: target, overrides, regex, savedAt: new Date().toISOString() }, null, 2))
+          return sendJson(response, 200, { ok: true, name: target, presets: await listNamed(home) })
+        } catch (error) {
+          return sendJson(response, 500, { ok: false, error: error?.message || String(error) })
+        }
+      }
+      if (typeof name !== 'string' || !PRESET_NAME.test(name)) return sendJson(response, 400, { ok: false, error: 'bad name' })
+      if (action === 'rename') {
+        const next = body?.nextName
+        if (typeof next !== 'string' || !PRESET_NAME.test(next)) return sendJson(response, 400, { ok: false, error: 'bad name' })
+        if (next === name) return sendJson(response, 200, { ok: true, name: next, presets: await listNamed(home) })
+        const from = join(dir, name + '.json')
+        const to = join(dir, next + '.json')
+        let saved
+        try { saved = JSON.parse(await readFile(from, 'utf8')) } catch { return sendJson(response, 404, { ok: false, error: 'not found' }) }
+        // 改名走单次请求：前端先存后删会在中途留下两份同名内容。
+        let taken = true
+        try { await stat(to) } catch { taken = false }
+        if (taken) return sendJson(response, 409, { ok: false, code: 'exists', error: 'exists' })
+        try {
+          await writeFile(to, JSON.stringify({ ...saved, name: next, savedAt: new Date().toISOString() }, null, 2))
+          await unlink(from)
+          return sendJson(response, 200, { ok: true, name: next, presets: await listNamed(home) })
         } catch (error) {
           return sendJson(response, 500, { ok: false, error: error?.message || String(error) })
         }

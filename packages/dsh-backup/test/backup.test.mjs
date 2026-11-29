@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildMatcher, buildDecider, DEFAULT_PRESET, describeChildren, dshHome, parseList, parseRegex, scanTree } from '../lib/rules.js'
+import { buildMatcher, buildDecider, DEFAULT_PRESET, describeChildren, dshHome, parseExcludes, parseList, scanTree } from '../lib/rules.js'
 import { apply } from '../lib/index.js'
 import { crc32, writeZip } from '../lib/zip.js'
 
@@ -122,7 +122,7 @@ describe('勾选穿透排除目录', () => {
   })
 })
 
-describe('用户勾选覆盖与正则', () => {
+describe('用户勾选覆盖与自定义排除规则', () => {
   it('覆盖按最长路径优先，false 整棵排除、true 整棵纳入', () => {
     const m = buildMatcher(DEFAULT_PRESET)
     const d = buildDecider(m, { cache: false, 'sessions/keep': true })
@@ -133,17 +133,48 @@ describe('用户勾选覆盖与正则', () => {
     expect(nested('sessions/keep/a.json', 'a.json', false).included).toBe(true)
     expect(nested('sessions/drop/a.json', 'a.json', false).included).toBe(false)
   })
-  it('正则匹配相对路径即排除，无效表达式忽略', () => {
-    expect(parseRegex('/secret/,[abc').length).toBe(1)
-    const m = buildMatcher(DEFAULT_PRESET, 'secret/.*,[abc')
-    expect(m('secret/a.json', 'a.json', false)).toBe('regex:' + new RegExp('secret/.*', 'i').source)
+  it('无斜杠规则按名字匹配任意层级，* 与 ? 不跨目录', () => {
+    const m = buildMatcher(DEFAULT_PRESET, 'secret,*.log,log?.txt')
+    expect(m('secret/a.json', 'a.json', false)).toBe('glob:secret')
+    expect(m('deep/secret/a.json', 'a.json', false)).toBe('glob:secret')
+    expect(m('a/b.log', 'b.log', false)).toBe('glob:*.log')
+    expect(m('a/b/c.log', 'c.log', false)).toBe('glob:*.log')
+    expect(m('a/log1.txt', 'log1.txt', false)).toBe('glob:log?.txt')
+    expect(m('a/log12.txt', 'log12.txt', false)).toBe(null)
     expect(m('normal/a.json', 'a.json', false)).toBe(null)
   })
-  it('覆盖优先于正则与内置归属', () => {
+  it('含斜杠规则从根锚定，结尾 / 只匹配目录，** 跨目录', () => {
+    const anchored = buildMatcher(DEFAULT_PRESET, 'sessions/private')
+    expect(anchored('sessions/private/a.json', 'a.json', false)).toBe('glob:sessions/private')
+    expect(anchored('other/sessions/private/a.json', 'a.json', false)).toBe(null)
+    const dirOnly = buildMatcher(DEFAULT_PRESET, 'build/')
+    expect(dirOnly('build/a.js', 'a.js', false)).toBe('glob:build')
+    expect(dirOnly('build', 'build', true)).toBe('glob:build')
+    const deep = buildMatcher(DEFAULT_PRESET, '**/node_modules')
+    expect(deep('a/b/node_modules', 'node_modules', true)).toBe('glob:**/node_modules')
+    expect(deep('node_modules', 'node_modules', true)).toBe('glob:**/node_modules')
+  })
+  it('! 反选按书写顺序生效，最后命中者决定去留，# 行被忽略', () => {
+    const m = buildMatcher(DEFAULT_PRESET, '*.log\n# 注释行\n!keep.log')
+    expect(m('a/drop.log', 'drop.log', false)).toBe('glob:*.log')
+    expect(m('a/keep.log', 'keep.log', false)).toBe(null)
+    expect(parseExcludes('# x\n\n!keep.log').length).toBe(1)
+    expect(parseExcludes('a,b,c,d').length).toBe(4)
+    expect(parseExcludes('a,b,c,d').every(rule => rule.negate === false)).toBe(true)
+  })
+  it('覆盖优先于自定义规则与内置归属', () => {
     const m = buildMatcher(DEFAULT_PRESET, 'secret')
     const d = buildDecider(m, { 'secret/keep.json': true })
     expect(d('secret/keep.json', 'keep.json', false).included).toBe(true)
     expect(d('secret/other.json', 'other.json', false).included).toBe(false)
+  })
+  it('被规则排除的目录在含反选时继续下钻，否则整棵跳过', () => {
+    const plain = buildDecider(buildMatcher(DEFAULT_PRESET, 'secret'), {})
+    expect(plain.hasReincludedDescendant('secret')).toBe(false)
+    const negated = buildDecider(buildMatcher(DEFAULT_PRESET, 'secret\n!secret/keep'), {})
+    expect(negated.hasReincludedDescendant('secret')).toBe(true)
+    expect(negated('secret/keep/a.json', 'a.json', false).included).toBe(true)
+    expect(negated('secret/drop/a.json', 'a.json', false).included).toBe(false)
   })
 })
 

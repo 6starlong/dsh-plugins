@@ -1,13 +1,13 @@
 /**
  * DSH 备份规则：内置默认规则 + 用户覆盖，按归属优先、形态兜底判定。
- * 判定优先序：用户覆盖（最长路径优先）→ 自定义正则 → 归属层 → 形态层。
+ * 判定优先序：用户覆盖（最长路径优先）→ 自定义排除规则 → 归属层 → 形态层。
  * @module dsh-plugins/dsh-backup/rules
  */
 import { lstat, readdir } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 
-/** 备份产物文件名：硬排除，优先于勾选与正则，防止备份套备份滚雪球。 */
+/** 备份产物文件名：硬排除，优先于勾选与自定义规则，防止备份套备份滚雪球。 */
 const ZIP_ARCHIVE = /^dsh-backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$/i
 
 /** 形态层默认词表：作为初始勾选与排除依据；归属层是内置常量，不在此配置。 */
@@ -43,8 +43,8 @@ function globMatch(name, pattern) {
  * 构造匹配器：归属优先、形态兜底，返回排除原因字符串，命中即排除。
  * @param {{extensions?:string,pathSegments?:string,namePatterns?:string}} preset - 形态层词表覆盖；归属层内置不可改。
  */
-export function buildMatcher(preset, regexText) {
-  const regexRules = parseRegex(regexText)
+export function buildMatcher(preset, rulesText) {
+  const rules = parseExcludes(rulesText)
   const exts = new Set(parseList(preset?.extensions ?? DEFAULT_PRESET.extensions))
   const segs = new Set(parseList(preset?.pathSegments ?? DEFAULT_PRESET.pathSegments))
   const pats = parseList(preset?.namePatterns ?? DEFAULT_PRESET.namePatterns)
@@ -59,8 +59,9 @@ export function buildMatcher(preset, regexText) {
     const norm = normPath(relPath)
     const parentSegs = norm.split('/').slice(0, -1)
 
-    // L0 自定义正则：gitignore 风格匹配相对路径即排除，优先于内置规则。
-    for (const rule of regexRules) if (rule.test(norm)) return 'regex:' + rule.source
+    // L0 自定义排除规则：按书写顺序求值，最后命中者决定去留；目录命中即整棵子树命中。
+    const hit = lastRuleHit(rules, norm, lower, isDirectory)
+    if (hit) return hit.negate ? null : 'glob:' + hit.source
 
     // L1 归属层：底座目录整棵排除。
     const clientDir = fromRoot(norm, clientPaths)
@@ -85,20 +86,82 @@ export function buildMatcher(preset, regexText) {
     for (const pat of pats) if (globMatch(lower, pat)) return 'namePattern:' + pat
     return null
   }
+  match.mayReincludeBelow = norm => mayReincludeBelow(rules, norm)
   return match
 }
 
-/** gitignore 风格正则：逗号/中文逗号/换行分隔，匹配相对路径即排除；无效表达式忽略，最多 64 条。 */
-export function parseRegex(text) {
-  const lines = String(text ?? '').split(/[\n\r,，]+/).map(s => s.trim()).filter(Boolean).slice(0, 64)
+/** glob 转正则：* 与 ? 不跨目录，** 跨目录，其余字符按字面转义。 */
+function globToRegExp(pattern) {
+  let out = ''
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        i++
+        if (pattern[i + 1] === '/') { i++; out += '(?:.*/)?' } else out += '.*'
+      } else out += '[^/]*'
+    } else if (ch === '?') out += '[^/]'
+    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp('^' + out + '$', 'i')
+}
+
+/**
+ * 解析自定义排除规则：逗号/中文逗号/换行分隔，最多 64 条。
+ * 支持 # 注释、! 反选、结尾 / 只匹配目录、行首 / 锚定根、* ? ** 通配。
+ * 无斜杠的规则按名字匹配任意层级，含斜杠的规则从根锚定。
+ */
+export function parseExcludes(text) {
   const rules = []
-  for (const line of lines) {
-    try {
-      const source = line.startsWith('/') ? line.slice(1) : line
-      if (source !== '') rules.push(new RegExp(source, 'i'))
-    } catch { /* 无效正则忽略，不影响其余规则 */ }
+  for (const line of String(text ?? '').split(/[\n\r,，]+/)) {
+    let body = line.trim()
+    if (body === '' || body.startsWith('#')) continue
+    let negate = false
+    if (body.startsWith('!')) { negate = true; body = body.slice(1).trim() }
+    let dirOnly = false
+    if (body.endsWith('/')) { dirOnly = true; body = body.replace(/\/+$/, '') }
+    const anchored = body.startsWith('/')
+    body = body.replace(/^\/+/, '')
+    if (body === '') continue
+    rules.push({
+      negate, dirOnly, anchored,
+      hasSlash: body.includes('/'),
+      source: body.toLowerCase(),
+      regex: globToRegExp(body.toLowerCase()),
+    })
+    if (rules.length >= 64) break
   }
   return rules
+}
+
+/** 规则是否命中该路径或任一祖先目录：目录命中即整棵子树命中。 */
+function ruleHits(rule, norm, base, isDirectory) {
+  const at = (rel, name, isDir) => {
+    if (rule.dirOnly && !isDir) return false
+    return (rule.hasSlash || rule.anchored ? rule.regex.test(rel) : rule.regex.test(name))
+  }
+  if (at(norm, base, isDirectory)) return true
+  const segs = norm.split('/')
+  for (let i = 1; i < segs.length; i++) if (at(segs.slice(0, i).join('/'), segs[i - 1], true)) return true
+  return false
+}
+
+/** 最后一条命中的规则；没有命中返回 null。 */
+function lastRuleHit(rules, norm, base, isDirectory) {
+  let hit = null
+  for (const rule of rules) if (ruleHits(rule, norm, base, isDirectory)) hit = rule
+  return hit
+}
+
+/** 被排除的目录下是否还有 ! 反选可能重新纳入的条目，用于决定是否继续下钻。 */
+function mayReincludeBelow(rules, norm) {
+  for (const rule of rules) {
+    if (!rule.negate) continue
+    if (!rule.hasSlash && !rule.anchored) return true
+    if (rule.source.startsWith('**/')) return true
+    if (rule.source === norm || rule.source.startsWith(norm + '/')) return true
+  }
+  return false
 }
 
 /**
@@ -112,7 +175,7 @@ export function buildDecider(matcher, overrides) {
     : []
   const decide = (rel, name, isDirectory, skipParentSegs = true) => {
     const norm = String(rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase()
-    // 备份产物硬排除先于 overrides：任何勾选与正则都不能把它重新纳入。
+    // 备份产物硬排除先于 overrides：任何勾选与自定义规则都不能把它重新纳入。
     if (!isDirectory && ZIP_ARCHIVE.test(name)) return { included: false, reason: 'backupArchive' }
     let hit = null
     let best = -1
@@ -127,6 +190,12 @@ export function buildDecider(matcher, overrides) {
     const norm = String(rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase()
     const prefix = norm + '/'
     return list.some(([key, value]) => value === true && key.startsWith(prefix))
+  }
+  // 目录被规则排除，但存在 ! 反选可能重新纳入的条目时仍需下钻。
+  decide.hasReincludedDescendant = rel => {
+    if (decide.hasIncludedDescendant(rel)) return true
+    const norm = String(rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase()
+    return typeof matcher.mayReincludeBelow === 'function' && matcher.mayReincludeBelow(norm)
   }
   return decide
 }
@@ -177,7 +246,7 @@ export async function scanTree(home, matcher, onProgress, overrides) {
       const decision = decide(rel, entry.name, entry.isDirectory(), !parentExcluded)
       if (!decision.included) {
         // 被排除目录含显式纳入的后代时下钻，让勾选的子项真正进包。
-        if (entry.isDirectory() && decide.hasIncludedDescendant(rel)) {
+        if (entry.isDirectory() && decide.hasReincludedDescendant(rel)) {
           await walk(full, rel, true)
           continue
         }
@@ -230,7 +299,7 @@ async function measureBranch(decide, dir, prefix, ancestorExcluded = false) {
       const decision = decide(rel, entry.name, isDirectory, !parentExcluded)
       if (!decision.included) {
         acc.hasExcluded = true
-        if (isDirectory && decide.hasIncludedDescendant(rel)) {
+        if (isDirectory && decide.hasReincludedDescendant(rel)) {
           await walk(full, rel, true)
           continue
         }

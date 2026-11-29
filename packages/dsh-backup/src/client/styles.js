@@ -27,10 +27,9 @@ export const BACKUP_CSS = `
 .dsh-backup-form button.dsh-backup-danger-text:hover:not(:disabled){color:#f87171;background:rgba(217,72,65,.14)}
 /* 统一设置清单：左侧标题与描述，右侧表单控件；行间用淡顶边，最后一行无线。 */
 .dsh-backup-form{--dsh-backup-radius:8px}
-.dsh-backup-form button:not(.dsh-backup-tree-action):not(.dsh-backup-select-option):not(.dsh-backup-segment):not(.dsh-backup-tree-revert),
+.dsh-backup-form button:not(.dsh-backup-tree-action):not(.dsh-backup-select-option):not(.dsh-backup-segment):not(.dsh-backup-tree-revert):not(.dsh-backup-preset-action),
 .dsh-backup-form input:not([type=checkbox]){box-sizing:border-box;height:28px;min-height:28px;padding:0 10px;border-radius:var(--dsh-backup-radius)!important;font:inherit;font-size:13px}
 .dsh-backup-form textarea{border-radius:var(--dsh-backup-radius)!important;font-size:13px}
-.dsh-backup-preset-name{border-radius:var(--dsh-backup-radius)!important}
 .dsh-backup-form > * + *{border-top:0.5px solid var(--dsw-alias-border-l1)}
 .dsh-backup-form > .dsh-backup-form-note{border-top:0;animation:dsh-backup-fade-in .25s ease-out}
 .dsh-backup-setting-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:16px 0}
@@ -38,28 +37,34 @@ export const BACKUP_CSS = `
 .dsh-backup-setting-label{font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary)}
 .dsh-backup-setting-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .dsh-backup-setting-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;text-align:right}
-.dsh-backup-preset-name{box-sizing:border-box;flex:none;width:160px;height:28px;font-size:13px}
-.dsh-backup-preset-save{box-sizing:border-box;flex:none;height:28px;padding:0 12px;font-size:13px}
-.dsh-backup-select{position:relative;max-width:170px}
-.dsh-backup-select-trigger{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;cursor:pointer}
+/* 改名输入框只顶替名称位置，右侧仍留出改名/删除图标；背景透明以贴合选项行底色。 */
+.dsh-backup-form input.dsh-backup-preset-rename{flex:1;min-width:0;width:auto;height:26px;min-height:26px;margin-right:4px;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:4px!important;background:transparent;font-size:13px}
+/* 下拉框与改名、删除两个图标按钮同排，菜单只对齐下拉框本身。 */
+.dsh-backup-select{position:relative;display:flex;align-items:center;gap:6px;min-width:0}
+/* 改名与删除做成选项行右侧的图标，悬停该行才显现，避免下拉框旁边挂一排按钮。 */
+/* 固定行高，改名时输入框顶替名称也不会把整行压矮。 */
+.dsh-backup-select-row{display:flex;align-items:center;gap:2px;min-height:32px;padding-right:4px;border-radius:var(--dsh-backup-radius)}
+.dsh-backup-select-row:hover{background:var(--dsw-alias-bg-layer-3)}
+.dsh-backup-select-row .dsh-backup-select-option{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-backup-select-row.is-selected .dsh-backup-select-option{color:var(--dsw-alias-brand-primary)}
+.dsh-backup-select-row:hover .dsh-backup-preset-action,.dsh-backup-select-row:focus-within .dsh-backup-preset-action{opacity:1}
+.dsh-backup-preset-action{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1;cursor:pointer;opacity:0;transition:opacity .12s}
+.dsh-backup-preset-action:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+.dsh-backup-select-trigger{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;width:140px;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;cursor:pointer}
 .dsh-backup-select-trigger:hover{border-color:var(--dsw-alias-border-l2)}
 .dsh-backup-select-trigger:disabled{opacity:.5;cursor:default}
+.dsh-backup-select-trigger > span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-backup-select-caret{font-size:12px;color:var(--dsw-alias-label-secondary)}
-.dsh-backup-select-menu{position:absolute;z-index:20;top:calc(100% + 4px);left:0;right:0;min-width:100%;max-height:220px;overflow-y:auto;padding:4px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-2);box-shadow:0 8px 24px rgba(0,0,0,.24)}
-.dsh-backup-select-option{display:block;width:100%;padding:6px 8px;border:0;border-radius:var(--dsh-backup-radius);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer}
-.dsh-backup-select-option:hover{background:var(--dsw-alias-bg-layer-3)}
-.dsh-backup-select-option.is-selected{color:var(--dsw-alias-brand-primary)}
+.dsh-backup-select-menu{position:absolute;z-index:20;top:calc(100% + 4px);left:0;width:140px;min-width:140px;max-height:220px;overflow-y:auto;padding:4px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-2);box-shadow:0 8px 24px rgba(0,0,0,.24)}
+.dsh-backup-select-option{display:block;width:100%;padding:6px 6px 6px 8px;border:0;border-radius:var(--dsh-backup-radius);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.dsh-backup-select-option:hover{background:transparent}
 .dsh-backup-regex-row{padding:12px 0}
 .dsh-backup-regex-label{margin-bottom:8px;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary)}
 .dsh-backup-regex-control{display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:0}
 .dsh-backup-regex-input{box-sizing:border-box;width:100%;min-height:64px;max-height:120px;padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsh-backup-radius);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;resize:vertical}
-.dsh-backup-preset-save-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:12px 0}
-.dsh-backup-preset-label{flex:none;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary)}
-.dsh-backup-preset-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
 .dsh-backup-sync-body > * + *{border-top:0.5px solid var(--dsw-alias-border-l1)}
 .dsh-backup-combined-body{display:flex;flex-direction:column}
-.dsh-backup-combined-section{padding:0}
-.dsh-backup-preset-save-row + *{border-top:0.5px solid var(--dsw-alias-border-l1);padding-top:12px}
+.dsh-backup-combined-section{padding:12px 0 0}
 .dsh-backup-disclosure-body{border-top:0.5px solid var(--dsw-alias-border-l1)}
 .dsh-backup-disclosure-body.is-hidden{height:0;overflow:hidden;visibility:hidden;border-top:0}
 .dsh-backup-disclosure-toggle{flex:none}

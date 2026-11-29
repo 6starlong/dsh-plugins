@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
-import { Button, Input, FileTypeIcon, classifyFileType } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, FileTypeIcon, classifyFileType } from '@deepseek-ai/dsh-client-ui-primitives'
 import { STYLE } from './styles.js'
 import { SyncInput } from './fields.jsx'
 import { SettingRow } from './components/SettingRow.jsx'
@@ -40,13 +40,13 @@ export function reasonLabel(reason) {
   const i = s.indexOf(':')
   const key = i < 0 ? s : s.slice(0, i)
   return {
-    override: '手动排除', regex: '自定义规则', clientDir: '客户端运行目录',
+    override: '手动排除', glob: '自定义规则', regex: '自定义规则', clientDir: '客户端运行目录',
     dependency: '依赖目录', pathSegment: '可再生目录',
     extension: '可再生文件', namePattern: '临时或锁文件', backupArchive: '备份产物',
   }[key] || '已排除'
 }
 
-/** 备份同步卡片：开关 + 目录树勾选 + 正则 + 命名预设 + 本地导出。 */
+/** 备份同步卡片：开关 + 目录树勾选 + 自定义排除规则 + 命名预设 + 本地导出。 */
 export function BackupPanel(props) {
   const { t, useBackupCard } = props
   const state = useBackupCard(snapshot => snapshot)
@@ -59,7 +59,14 @@ export function BackupPanel(props) {
   const [presets, setPresets] = useState([])
   const [presetName, setPresetName] = useState('')
   const [presetOpen, setPresetOpen] = useState(false)
-  const [presetDraft, setPresetDraft] = useState('')
+  // 正在改名的预设名，空串表示没有在编辑；改名输入框就地出现在该选项行里。
+  const [presetEditing, setPresetEditing] = useState('')
+  const [presetRenameDraft, setPresetRenameDraft] = useState('')
+  // 连续点击时闭包里的 presetName 还是旧值，落盘要读 ref，否则第一次自动建预设会被建两遍。
+  const presetNameRef = useRef('')
+  // 勾选与规则编辑可能同时触发保存，落盘串行排队并读最新规则，避免后到的旧内容覆盖先到的新内容。
+  const ruleRef = useRef({ overrides: {}, regex: '' })
+  const saveQueueRef = useRef(Promise.resolve())
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -424,11 +431,20 @@ export function BackupPanel(props) {
   useEffect(() => {
     const active = state.preset || ''
     if (active && active !== presetName) {
+      presetNameRef.current = active
       setPresetName(active)
       void loadPreset(active)
     }
   }, [state.preset])
 
+  // 预设清单单独拉取：树的请求会因等待扫描而慢，不能让它拖住下拉框里的选项。
+  const refreshPresets = async () => {
+    try {
+      const data = await request(BACKUP_PRESET_ROUTE, { action: 'list' })
+      setPresets(data.presets || [])
+    } catch { /* 清单拉取失败时保留上一次结果 */ }
+  }
+  useEffect(() => { void refreshPresets() }, [])
   const loadChildren = async (path, ov, rg) => {
     const data = await request(BACKUP_TREE_ROUTE, { path, overrides: ov, regex: rg })
     setTreeData(prev => ({ ...prev, [path]: data.nodes || [] }))
@@ -453,6 +469,28 @@ export function BackupPanel(props) {
     } catch (e) { setError(e?.message || '') }
     finally { setLoading(false); setTreeHeight(null) }
   }
+  /** 规则一改就落盘；没有当前预设时服务端续号新建，前端只认返回的名字。 */
+  const persistPreset = (ov, rg) => {
+    ruleRef.current = { overrides: ov, regex: rg }
+    if (!state.writable) return saveQueueRef.current
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        const data = await request(BACKUP_PRESET_ROUTE, {
+          action: 'save',
+          name: presetNameRef.current || undefined,
+          overrides: ruleRef.current.overrides,
+          regex: ruleRef.current.regex,
+        })
+        setPresets(data.presets || [])
+        if (data.name && data.name !== presetNameRef.current) {
+          presetNameRef.current = data.name
+          setPresetName(data.name)
+          props.setBackupPreset?.(data.name)
+        }
+      } catch (e) { setError(e?.message || '') }
+    })
+    return saveQueueRef.current
+  }
   const toggleNode = async node => {
     const next = { ...overrides }
     const prefix = node.rel + '/'
@@ -466,6 +504,7 @@ export function BackupPanel(props) {
       next[node.rel] = false
     }
     setOverrides(next)
+    await persistPreset(next, regex)
     await reloadAll(next, regex)
   }
   const toggleExpand = async node => {
@@ -475,25 +514,49 @@ export function BackupPanel(props) {
     if (was || treeData[node.rel]) return
     try { await loadChildren(node.rel, overrides, regex) } catch (e) { setError(e?.message || '') }
   }
-  const applyRegex = () => {
+  /** 排除规则只在点「应用规则」时生效：草稿不落盘，避免输入中途就改动备份范围。 */
+  const commitRegex = async () => {
     if (regexDraft === regex) return
     setRegex(regexDraft)
-    void reloadAll(overrides, regexDraft)
+    await persistPreset(overrides, regexDraft)
+    await reloadAll(overrides, regexDraft)
   }
-  const savePreset = async () => {
-    const name = presetDraft.trim()
-    if (!name) return
+  // 预设名要当文件名，12 个字符够区分，与服务端 PRESET_NAME 上限保持一致。
+  const PRESET_NAME_MAX = 12
+  /** 点 ✎ 进入改名；已在改同一个时再点一次即提交，等价于回车。 */
+  const startRename = name => {
+    if (presetEditing === name) { void commitRename(); return }
+    setPresetEditing(name)
+    setPresetRenameDraft(name)
+  }
+  const cancelRename = () => { setPresetEditing(''); setPresetRenameDraft('') }
+  /** 只改文件名，不切当前预设；改的是正在用的那个才需要把配置里的 preset 一起换掉。 */
+  const commitRename = async () => {
+    const from = presetEditing
+    // 只留字母、数字、下划线与连字符，其余（路径分隔符、标点、空格）在落盘前去掉。
+    const next = presetRenameDraft.replace(/[^\p{L}\p{N}_-]/gu, '').slice(0, PRESET_NAME_MAX)
+    if (!from || !next || next === from) return cancelRename()
     try {
-      const data = await request(BACKUP_PRESET_ROUTE, { action: 'save', name, overrides, regex: regexDraft })
+      const data = await request(BACKUP_PRESET_ROUTE, { action: 'rename', name: from, nextName: next })
       setPresets(data.presets || [])
-      setPresetName(name)
-      props.setBackupPreset?.(name)
-    } catch (e) { setError(e?.message || '') }
+      if (from === presetName) {
+        presetNameRef.current = next
+        setPresetName(next)
+        props.setBackupPreset?.(next)
+      }
+      cancelRename()
+    } catch (e) {
+      // 同名或非法名直接放弃改名，输入框还原成原名，不额外报错。
+      if (e?.code === 'exists') return cancelRename()
+      setError(e?.message || '')
+    }
   }
   const loadPreset = async name => {
     const target = name ?? presetName
     if (!target) {
       setOverrides({}); setRegex(''); setRegexDraft(''); setExpanded({})
+      ruleRef.current = { overrides: {}, regex: '' }
+      presetNameRef.current = ''
       props.setBackupPreset?.('')
       await reloadAll({}, '')
       return
@@ -503,6 +566,8 @@ export function BackupPanel(props) {
       const ov = data.overrides || {}
       const rg = data.regex || ''
       setOverrides(ov); setRegex(rg); setRegexDraft(rg); setExpanded({})
+      ruleRef.current = { overrides: ov, regex: rg }
+      presetNameRef.current = target
       props.setBackupPreset?.(target)
       await reloadAll(ov, rg)
     } catch (e) { setError(e?.message || '') }
@@ -511,15 +576,22 @@ export function BackupPanel(props) {
     const next = { ...overrides }
     delete next[key]
     setOverrides(next)
+    await persistPreset(next, regex)
     await reloadAll(next, regex)
   }
-  const deletePreset = async () => {
-    if (!presetName) return
+  const deletePreset = async name => {
+    const target = name || presetName
+    if (!target) return
     try {
-      const data = await request(BACKUP_PRESET_ROUTE, { action: 'delete', name: presetName })
+      const data = await request(BACKUP_PRESET_ROUTE, { action: 'delete', name: target })
       setPresets(data.presets || [])
+      if (presetEditing === target) cancelRename()
+      // 删的是当前选中的预设才回落，删别的预设不影响正在用的规则。
+      if (target !== presetName) return
+      presetNameRef.current = ''
       setPresetName('')
       props.setBackupPreset?.('')
+      await loadPreset('')
     } catch (e) { setError(e?.message || '') }
   }
   const revealFolder = async () => {
@@ -630,7 +702,8 @@ export function BackupPanel(props) {
       jsxs('button', {
         type: 'button', className: 'dsh-backup-select-trigger',
         'aria-haspopup': 'listbox', 'aria-expanded': presetOpen,
-        onClick: () => setPresetOpen(v => !v),
+        // 展开时顺手刷新清单，磁盘上新出现的预设不用等树扫描。
+        onClick: () => setPresetOpen(v => { if (!v) void refreshPresets(); return !v }),
         children: [
           jsx('span', { children: presetName || t('backupDefaultPreset') }, 'label'),
           jsx('span', { className: 'dsh-backup-select-caret', children: '▾' }, 'caret'),
@@ -639,18 +712,52 @@ export function BackupPanel(props) {
       presetOpen ? jsx('div', {
         className: 'dsh-backup-select-menu', role: 'listbox',
         children: [
-          jsx('button', {
-            key: '__default__', type: 'button', role: 'option', 'aria-selected': !presetName,
-            className: 'dsh-backup-select-option' + (!presetName ? ' is-selected' : ''),
-            onClick: () => { setPresetOpen(false); setPresetName(''); void loadPreset('') },
-            children: t('backupDefaultPreset'),
-          }, 'opt-default'),
-          ...presets.map(n => jsx('button', {
-            key: n, type: 'button', role: 'option', 'aria-selected': n === presetName,
-            className: 'dsh-backup-select-option' + (n === presetName ? ' is-selected' : ''),
-            onClick: () => { setPresetOpen(false); setPresetName(n); void loadPreset(n) },
-            children: n,
-          }, 'opt-' + n)),
+          jsx('div', {
+            key: '__default__', className: 'dsh-backup-select-row' + (!presetName ? ' is-selected' : ''),
+            children: jsx('button', {
+              type: 'button', role: 'option', 'aria-selected': !presetName,
+              className: 'dsh-backup-select-option',
+              onClick: () => { setPresetOpen(false); setPresetName(''); void loadPreset('') },
+              children: t('backupDefaultPreset'),
+            }, 'opt-default'),
+          }, 'row-default'),
+          ...presets.map(n => jsx('div', {
+            key: n, className: 'dsh-backup-select-row' + (n === presetName ? ' is-selected' : ''),
+            children: [
+              presetEditing === n
+                ? jsx('input', {
+                  type: 'text', className: 'dsh-backup-preset-rename', value: presetRenameDraft,
+                  'aria-label': t('backupPresetRename'), autoFocus: true, maxLength: PRESET_NAME_MAX,
+                  // 逐字过滤会打断中文输入法的组合态，这里只收原文，非法字符留到提交时清洗。
+                  onChange: e => setPresetRenameDraft(e.target.value),
+                  // 失焦即放弃改名，只有回车或再点一次 ✎ 才提交，避免误触改名。
+                  onBlur: () => cancelRename(),
+                  onKeyDown: e => {
+                    if (e.key === 'Enter') { e.preventDefault(); void commitRename() }
+                    if (e.key === 'Escape') { e.preventDefault(); cancelRename() }
+                  },
+                }, 'rename-input')
+                : jsx('button', {
+                  type: 'button', role: 'option', 'aria-selected': n === presetName,
+                  className: 'dsh-backup-select-option',
+                  onClick: () => { setPresetOpen(false); setPresetName(n); void loadPreset(n) },
+                  children: n,
+                }, 'opt-' + n),
+              // 按下图标时不抢走输入框焦点，否则先触发失焦提交、再按旧名字执行删除。
+              jsx('button', {
+                type: 'button', className: 'dsh-backup-preset-action', title: t('backupPresetRename'),
+                'aria-label': t('backupPresetRename'),
+                onMouseDown: e => e.preventDefault(),
+                onClick: () => startRename(n), children: '✎',
+              }, 'rename'),
+              jsx('button', {
+                type: 'button', className: 'dsh-backup-preset-action dsh-backup-danger-text', title: t('backupDeletePreset'),
+                'aria-label': t('backupDeletePreset'),
+                onMouseDown: e => e.preventDefault(),
+                onClick: () => { void deletePreset(n) }, children: '🗑',
+              }, 'delete'),
+            ],
+          }, 'row-' + n)),
         ],
       }, 'menu') : null,
     ],
@@ -658,7 +765,6 @@ export function BackupPanel(props) {
   return jsxs('div', {
     className: 'dsh-backup-form',
     children: [
-      state.failed ? jsx('p', { className: 'dsh-backup-form-note', style: STYLE.hint, children: t('saveFailed') }, 'hint') : null,
       jsx(DisclosureRow, {
         label: t('backupSync'),
         open: !!sectionOpen.sync,
@@ -731,24 +837,6 @@ export function BackupPanel(props) {
             jsxs('div', {
               className: 'dsh-backup-combined-section',
               children: [
-            jsxs('div', {
-              className: 'dsh-backup-preset-save-row',
-              children: [
-                jsx('span', { className: 'dsh-backup-preset-label', children: t('backupPreset') }, 'preset-label'),
-                jsxs('div', {
-                  className: 'dsh-backup-preset-controls',
-                  children: [
-                    jsx(Input, {
-                      type: 'text', value: presetDraft, onChange: e => setPresetDraft(e.target.value),
-                      placeholder: t('backupPresetName'), 'aria-label': t('backupPresetName'),
-                      className: 'dsh-backup-preset-name',
-                    }, 'preset-draft'),
-                    jsx(Button, { variant: 'outline', size: 'sm', className: 'dsh-backup-preset-save', onClick: savePreset, children: t('backupSavePreset') }, 'preset-save'),
-                    presetName ? jsx(Button, { variant: 'ghost', size: 'sm', className: 'dsh-backup-danger-text', onClick: deletePreset, children: t('backupDeletePreset') }, 'preset-delete') : null,
-                  ],
-                }, 'preset-controls'),
-              ],
-            }, 'preset-save-row'),
                 jsxs('div', {
                   className: 'dsh-backup-tree-head',
                   children: [
@@ -818,7 +906,7 @@ export function BackupPanel(props) {
                     jsx(Button, {
                       variant: 'outline', size: 'sm',
                       disabled: loading || regexDraft === regex,
-                      onClick: applyRegex,
+                      onClick: () => { void commitRegex() },
                       children: t('backupRegexApply'),
                     }, 'regex-apply'),
                   ],
