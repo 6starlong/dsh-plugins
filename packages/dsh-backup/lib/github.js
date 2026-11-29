@@ -264,8 +264,9 @@ export function listReleases(transport, repo, token) {
 export function createRelease(transport, repo, token, tag, name) {
   const stamp = String(name).replace(/^dsh-backup_/, '').replace(/\.zip$/, '')
   const [date = '', time = ''] = stamp.split('_')
+  const [hh = '', mm = ''] = time.split('-')
   return githubApi(transport, repo, token, '/releases', 'POST', {
-    tag_name: tag, name: 'dsh backup ' + date + ' ' + time.replace(/-/g, ':'), body: 'Cloud backup created by dsh-backup', draft: false, prerelease: false,
+    tag_name: tag, name: 'dsh-backup ' + date + ' ' + hh + ':' + mm, body: 'Cloud backup created by dsh-backup', draft: false, prerelease: false,
   })
 }
 

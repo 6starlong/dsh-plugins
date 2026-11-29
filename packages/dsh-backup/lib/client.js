@@ -285,7 +285,6 @@ window.__ModuleLoader__.load({
     .dsh-backup-preset-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
     .dsh-backup-sync-body > * + *{border-top:0.5px solid var(--dsw-alias-border-l1)}
     .dsh-backup-combined-body{display:flex;flex-direction:column}
-    .dsh-backup-combined-body > .dsh-backup-combined-section{border-top:0.5px solid var(--dsw-alias-border-l1)}
     .dsh-backup-combined-section{padding:0}
     .dsh-backup-preset-save-row + *{border-top:0.5px solid var(--dsw-alias-border-l1);padding-top:12px}
     .dsh-backup-disclosure-body{border-top:0.5px solid var(--dsw-alias-border-l1)}
