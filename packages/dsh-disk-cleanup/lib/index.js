@@ -387,25 +387,42 @@ export function apply(ctx, config) {
     })
   }
 
+  /**
+   * 把补装失败降级成一条日志。
+   *
+   * agent 被销毁后 cordis 会在 inject 时同步抛 INACTIVE_EFFECT，这只说明目标已经
+   * 不在了，不是故障；而宿主把任何未处理的 Promise 拒绝都当致命错误退出进程，
+   * 所以这里必须收口，不能让它冒泡。
+   * @param {string} action - 出错的操作名，仅用于日志定位。
+   * @returns {(error: unknown) => void} 可直接交给 Promise 的拒绝回调。
+   */
+  function reportInstallFailure(action) {
+    return (error) => {
+      if (error?.code === 'INACTIVE_EFFECT') return
+      console.warn(`[dsh-disk-cleanup] ${action} 失败：`, error)
+    }
+  }
+
   // agent/created 是串行且被 await 的；返回 Promise 保证输入放行前
   // 包装已装好、scratch 已登记为可写目录。
   ctx.on('agent/created', ({ agent }) =>
-    Promise.all([install(agent), prepareAgent(agent)]).then(() => undefined))
+    Promise.all([install(agent), prepareAgent(agent)])
+      .then(() => undefined, reportInstallFailure('agent/created')))
   // 工具注册表变化时补装：目标工具可能比本插件晚加载。
   ctx.on('tools/change', () => {
     let list
     try { list = ctx.agents?.list() } catch { list = undefined }
     if (!Array.isArray(list)) return
     for (const agent of list) {
-      void install(agent)
-      void prepareAgent(agent)
+      void install(agent).catch(reportInstallFailure('tools/change install'))
+      void prepareAgent(agent).catch(reportInstallFailure('tools/change prepare'))
     }
   })
   // agents 服务可能晚于本插件注册，等它就绪后补装一遍。
   ctx.inject(['agents'], (child) => {
     for (const agent of child.agents.list()) {
-      void install(agent)
-      void prepareAgent(agent)
+      void install(agent).catch(reportInstallFailure('agents inject install'))
+      void prepareAgent(agent).catch(reportInstallFailure('agents inject prepare'))
     }
   })
 

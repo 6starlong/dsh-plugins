@@ -205,6 +205,38 @@ test('agent/created 事件给新 agent 也装上', async () => {
   assert.equal(isWrapped(host, 'bash'), true)
 })
 
+/** agent 已销毁时 cordis 会这样抛：同步 throw，带 code。 */
+function deadAgent() {
+  const error = new Error('inactive effect')
+  error.code = 'INACTIVE_EFFECT'
+  return {
+    ctx: { inject: () => { throw error } },
+    session: { header: { cwd: 'C:\\ws' } },
+  }
+}
+
+test('agent 已销毁时 agent/created 不抛，宿主不会因此退出', async () => {
+  const host = await boot()
+  await host.ctx.emit('agent/created', { agent: deadAgent() })
+  // 走到这里就说明 emit 正常 resolve；抛出去会被宿主当致命错误。
+  assert.equal(isWrapped(host, 'pwsh'), true)
+})
+
+test('tools/change 撞上已销毁的 agent 也不产生未处理拒绝', async () => {
+  const host = await boot()
+  const unhandled = []
+  const onRejection = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onRejection)
+  try {
+    host.ctx.agents.list().push(deadAgent())
+    host.ctx.emit('tools/change', {})
+    await new Promise(r => setTimeout(r, 20))
+  } finally {
+    process.off('unhandledRejection', onRejection)
+  }
+  assert.deepEqual(unhandled, [])
+})
+
 test('同一个 agent 不会被装两次', async () => {
   const host = await boot()
   await host.ctx.emit('agent/created', { agent: host.agent })
