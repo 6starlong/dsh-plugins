@@ -13,30 +13,31 @@ export function ModuleCard(props) {
   const title = module.title || t(module.titleKey)
   const description = module.description || (module.descriptionKey ? t(module.descriptionKey) : null)
   const head = jsxs('div', {
+    style: STYLE.row,
     children: [
+      module.icon ? jsxs('div', { style: STYLE.cardIconBox, children: jsx('img', { src: module.icon, alt: '', 'aria-hidden': 'true', style: STYLE.cardIcon }, 'icon') }, 'iconBox') : null,
       jsxs('div', {
-        style: STYLE.row,
+        style: STYLE.cardHeadText,
         children: [
-          jsxs('span', {
+          jsxs('div', {
             style: { display: 'flex', alignItems: 'center' },
             children: [
               jsx('span', { style: STYLE.cardTitle, children: title }, 'text'),
               module.version ? jsx('span', {
                 className: 'dsh-plugins-version-badge',
-                style: { display: 'inline-block', marginTop: '4px' },
                 children: 'v' + module.version,
               }, 'version') : null,
             ],
-          }, 'heading'),
-          jsx(Switch, {
-            checked: state.enabled === true,
-            label: title,
-            disabled: !state.writable,
-            onChange: module.toggleSwitch,
-          }),
+          }, 'titleLine'),
+          description ? jsx('p', { style: STYLE.cardDesc, title: description, children: description }, 'desc') : null,
         ],
-      }, 'row'),
-      description ? jsx('p', { style: STYLE.cardDesc, children: description }, 'desc') : null,
+      }, 'headText'),
+      jsx(Switch, {
+        checked: state.enabled === true,
+        label: title,
+        disabled: !state.writable,
+        onChange: module.toggleSwitch,
+      }),
     ],
   }, 'module')
   if (state.enabled !== true) {

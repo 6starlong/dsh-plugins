@@ -756,7 +756,7 @@ export function BackupPanel(props) {
           children: backingUp ? t('backupExporting') : t('backupBackupNow'),
         }, 'backup-now'),
       }, 'version-row'),
-      error ? jsx('p', { className: 'dsh-backup-form-note', role: 'alert', style: { ...STYLE.hint, color: 'var(--dsw-alias-state-error-primary, #f87171)' }, children: t('backupError') + '：' + error }, 'error') : null,
+      error ? jsx('p', { className: 'dsh-backup-form-note', role: 'alert', style: { ...STYLE.hint, color: 'var(--dsw-alias-state-error-primary)' }, children: t('backupError') + '：' + error }, 'error') : null,
     ],
   })
 }

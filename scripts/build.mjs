@@ -44,6 +44,12 @@ async function readPanels() {
     }
     const srcDir = join(pkgPath, 'src', 'client')
     if (!(await stat(join(srcDir, 'index.jsx')).catch(() => null))) continue
+    // 卡片图标取插件自带 icon.svg，内联成 data URI；没有图标的模块（内部模块）保持 null。
+    const iconPath = join(pkgPath, 'icon.svg')
+    let icon = null
+    if (await stat(iconPath).catch(() => null)) {
+      icon = 'data:image/svg+xml,' + encodeURIComponent(await readFile(iconPath, 'utf8'))
+    }
     const code = await bundleClient({ srcDir, external: EXTERNAL })
     parts.push([
       ';(function () {',
@@ -55,6 +61,7 @@ async function readPanels() {
       '    section: ' + JSON.stringify(client.section || entry.name) + ',',
       '    title: ' + JSON.stringify(title) + ',',
       '    description: ' + JSON.stringify(description) + ',',
+      '    icon: ' + JSON.stringify(icon) + ',',
       '    version: ' + JSON.stringify(pkg.version) + ',',
       '  }, module.exports);',
       '})();',

@@ -99,8 +99,8 @@ export function DeleteSessionOverlay({ t }) {
     style: {
       position: 'fixed', top: pos?.top ?? 16, left: pos?.left ?? 16, zIndex: 10000,
       width: 300, padding: 16, borderRadius: 8,
-      border: '1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35))',
-      background: 'var(--dsw-alias-bg-layer-3, rgba(32, 32, 32, 0.98))',
+      border: '1px solid var(--dsw-alias-border-l2)',
+      background: 'var(--dsw-alias-bg-layer-3)',
       color: 'inherit', boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
     },
     children: jsxs('div', {

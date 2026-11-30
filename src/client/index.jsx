@@ -123,6 +123,7 @@ function apply(ctx) {
     return {
       id: meta.id,
       title: meta.title || null,
+      icon: meta.icon || null,
       description: meta.description || null,
       titleKey: meta.titleKey,
       descriptionKey: meta.descriptionKey,
@@ -144,6 +145,7 @@ function apply(ctx) {
       id: meta.id,
       section: meta.section,
       title: meta.title || null,
+      icon: meta.icon || null,
       description: meta.description || null,
       titleKey: meta.titleKey,
       descriptionKey: meta.descriptionKey,
