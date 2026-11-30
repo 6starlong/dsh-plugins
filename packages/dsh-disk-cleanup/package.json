@@ -1,6 +1,6 @@
 {
   "name": "@6starlong/dsh-disk-cleanup",
-  "version": "0.4.6",
+  "version": "0.5.0",
   "description": "将 Shell 临时文件移出工作区，并补齐对临时目录的写入权限，通过系统提示词说明临时文件落点，再按保留天数清理过期的临时文件和无主附件。",
   "type": "module",
   "main": "lib/index.js",

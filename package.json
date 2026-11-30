@@ -42,7 +42,7 @@
     "packages/*"
   ],
   "dependencies": {
-    "@6starlong/dsh-disk-cleanup": "^0.4.6",
+    "@6starlong/dsh-disk-cleanup": "^0.5.0",
     "@6starlong/dsh-backup": "^1.0.0"
   },
   "dsh": {

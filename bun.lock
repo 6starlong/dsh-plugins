@@ -6,7 +6,7 @@
       "name": "@6starlong/dsh-plugins-monorepo",
       "dependencies": {
         "@6starlong/dsh-backup": "^1.0.0",
-        "@6starlong/dsh-disk-cleanup": "^0.4.6",
+        "@6starlong/dsh-disk-cleanup": "^0.5.0",
       },
       "peerDependencies": {
         "@deepseek-ai/cordis": "^4.1.0",
@@ -33,7 +33,7 @@
     },
     "packages/dsh-disk-cleanup": {
       "name": "@6starlong/dsh-disk-cleanup",
-      "version": "0.4.6",
+      "version": "0.5.0",
       "peerDependencies": {
         "@deepseek-ai/cordis": "^4.1.0",
         "@deepseek-ai/dsh-client-ui-primitives": "^0.2.2-rc.3",

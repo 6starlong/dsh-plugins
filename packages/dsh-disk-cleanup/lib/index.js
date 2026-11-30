@@ -12,6 +12,7 @@
  */
 import { Config, resolveConfig } from './config.js'
 import { CLEANUP_INTERVAL_MS, cleanEmptyDirs, cleanScratch, throttled } from './cleanup.js'
+import { cleanStaleTempDirs } from './temp-dirs.js'
 import { cleanAttachmentLeftovers } from './attachments.js'
 import { dshHome, ensureDir, scratchDirFor, sharedScratchDir } from './scratch.js'
 import { injectShellTemp } from './shell-env.js'
@@ -80,6 +81,8 @@ export function apply(ctx, config) {
           await cleanScratch({ dir: scratch, maxAgeDays: cfg.cleanupMaxAgeDays })
           await cleanEmptyDirs({ dir: scratch, recursive: true })
         }
+        // 沙箱私有根与 scratch 同源但落在系统临时目录，按同一保留天数回收。
+        await cleanStaleTempDirs({ maxAgeDays: cfg.cleanupMaxAgeDays })
         const home = dshHome()
         const attachments = await cleanAttachmentLeftovers({
           home,
