@@ -3,7 +3,7 @@
  * 渲染组件拆在 components/ 与 panels/，构建期由 scripts/bundle-client.mjs 内联。
  */
 import { PLUGIN_PACKAGE, NS, DEFAULT_IDLE_DAYS, DEFAULT_DELETE_DAYS } from './shared/constants.js'
-import { REPO_CSS, THEME_CSS } from './shared/styles.js'
+import { REPO_CSS } from './shared/styles.js'
 import { MESSAGES } from './shared/messages.js'
 import { sectionScope, DirectCardController, useStore } from './shared/form.js'
 import { SettingsPage } from './components/SettingsPage.jsx'
@@ -16,7 +16,7 @@ const PANEL_MODULES = __PANEL_MODULES__
 function apply(ctx) {
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = REPO_CSS + '\n' + THEME_CSS
+    style.textContent = REPO_CSS
     document.head.appendChild(style)
     return () => style.remove()
   }, 'dsh-plugins 页头样式')

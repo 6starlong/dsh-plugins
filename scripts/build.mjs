@@ -33,6 +33,15 @@ async function readPanels() {
     const pkg = JSON.parse(await readFile(manifest, 'utf8'))
     const client = pkg.dsh?.client
     if (!client || !pkg.exports?.['./client']) continue
+    // 卡片标题/描述以子包 locale/zh.json 的 meta 为准，package.json 的 dsh.client 仅作兜底。
+    let title = client.title || null
+    let description = client.description || null
+    const localePath = join(pkgPath, 'locale', 'zh.json')
+    if (await stat(localePath).catch(() => null)) {
+      const locale = JSON.parse(await readFile(localePath, 'utf8'))
+      if (locale.meta?.title) title = locale.meta.title
+      if (locale.meta?.description) description = locale.meta.description
+    }
     const srcDir = join(pkgPath, 'src', 'client')
     if (!(await stat(join(srcDir, 'index.jsx')).catch(() => null))) continue
     const code = await bundleClient({ srcDir, external: EXTERNAL })
@@ -44,8 +53,8 @@ async function readPanels() {
       '  __PANEL_MODULES__[' + JSON.stringify(pkg.name) + '] = Object.assign({',
       '    id: ' + JSON.stringify(pkg.name) + ',',
       '    section: ' + JSON.stringify(client.section || entry.name) + ',',
-      '    title: ' + JSON.stringify(client.title || null) + ',',
-      '    description: ' + JSON.stringify(client.description || null) + ',',
+      '    title: ' + JSON.stringify(title) + ',',
+      '    description: ' + JSON.stringify(description) + ',',
       '    version: ' + JSON.stringify(pkg.version) + ',',
       '  }, module.exports);',
       '})();',

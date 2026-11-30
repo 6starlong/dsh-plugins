@@ -8,6 +8,8 @@ export function SessionPanel(props) {
   const { t, useSessionCard } = props
   const state = useSessionCard(snapshot => snapshot)
   const disabled = !state.writable
+  // 会话面板标题字号独立于卡片标题；描述沿用卡片描述的 12px。
+  const titleStyle = { ...STYLE.label, fontSize: '14px' }
   return jsxs('div', {
     children: [
       state.failed ? jsx('p', { style: STYLE.hint, children: t('saveFailed') }, 'hint') : null,
@@ -17,7 +19,7 @@ export function SessionPanel(props) {
           jsxs('div', {
             style: { minWidth: 0 },
             children: [
-              jsx('div', { style: STYLE.label, children: t('autoArchive') }, 'label'),
+              jsx('div', { style: titleStyle, children: t('autoArchive') }, 'label'),
               jsx('p', {
                 style: STYLE.cardDesc,
                 children: t(state.autoArchive ? 'sessionOn' : 'sessionOff'),
@@ -47,7 +49,7 @@ export function SessionPanel(props) {
           jsxs('div', {
             style: { minWidth: 0 },
             children: [
-              jsx('div', { style: STYLE.label, children: t('autoDelete') }, 'label'),
+              jsx('div', { style: titleStyle, children: t('autoDelete') }, 'label'),
               jsx('p', {
                 style: STYLE.cardDesc,
                 children: t(state.autoDelete ? 'deleteOn' : 'deleteOff'),
