@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Backup Sync",
+    "description": "Packages DSH user data (including large files like sessions and attachments) into a zip, with folder selection, named presets, encryption, integrity checks, incremental restore that keeps your progress, scheduled backups, and GitHub cloud sync."
+  }
+}

@@ -1,7 +1,7 @@
 {
   "name": "@6starlong/dsh-disk-cleanup",
   "version": "0.4.6",
-  "description": "为 shell 命令注入临时目录，给 scratch 目录补齐写权限，在系统提示里点明临时文件该写哪里，并清理过期的临时文件。",
+  "description": "将 Shell 临时文件移出工作区，并补齐对临时目录的写入权限，通过系统提示词说明临时文件落点，再按保留天数清理过期的临时文件和无主附件。",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -72,7 +72,7 @@
       "platform": "web",
       "section": "dsh-disk-cleanup",
       "title": "过期清理",
-      "description": "自动清理过期临时文件、请求图片缓存与无主附件残留，并清掉残留空目录。"
+      "description": "将 Shell 临时文件移出工作区，并补齐对临时目录的写入权限，通过系统提示词说明临时文件落点，再按保留天数清理过期的临时文件和无主附件。"
     }
   },
   "keywords": [
