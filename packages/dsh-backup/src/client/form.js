@@ -61,9 +61,9 @@ export class DirectCardController {
     }
     // 直写必须带上当前 revision，否则宿主按过期写入拒绝，乐观值会回滚成默认值。
     const revision = this.scope.getSnapshot().revision
-    this.scope.mutate([{ op: 'set', path: [field], value: next }], revision)
-      .then(ok => { if (!ok) fail() })
-      .catch(fail)
+    return this.scope.mutate([{ op: 'set', path: [field], value: next }], revision)
+      .then(ok => { if (!ok) fail(); return ok })
+      .catch(() => { fail(); return false })
   }
   /** 宿主 hook 形状，供 useStore 包装成 React hook。 */
   hook() {

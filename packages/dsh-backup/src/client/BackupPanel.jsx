@@ -66,6 +66,10 @@ export function BackupPanel(props) {
   const [cloudSelected, setCloudSelected] = useState(null)
   const [cloudNotice, setCloudNotice] = useState('')
   const proxyInputRef = useRef(null)
+  const repoInputRef = useRef(null)
+  const tokenInputRef = useRef(null)
+  // 记录最近一次失焦提交，供按钮点击处等待落盘完成。
+  const pendingCommitRef = useRef(null)
   const closeTimerRef = useRef(null)
   const cloudUploading = cloudTask?.status === 'running' && cloudTask?.kind !== 'restore'
   const cloudRestoring = cloudTask?.status === 'running' && cloudTask?.kind === 'restore'
@@ -142,19 +146,22 @@ export function BackupPanel(props) {
     if (cloudBusy) return
     setCloudError('')
     setCloudNotice('')
-    if (kind === 'restore') {
-      if (!String(state.repo || '').trim() || !String(state.token || '').trim()) {
-        setCloudError(t('backupCloudNeedConfig'))
-        return
-      }
-      // 列表拿不到就只留行内错误，不弹空壳弹层。
-      if (!await loadCloudList()) return
-      setCloudClosing(false)
-      setCloudPickerOpen(true)
+    // 点击时输入框可能刚失焦、提交仍在进行，先等落盘再判断，否则首次点击会误判为未配置。
+    if (pendingCommitRef.current) await pendingCommitRef.current
+    const repo = repoInputRef.current ? repoInputRef.current.value.trim() : String(state.repo || '').trim()
+    const token = tokenInputRef.current ? tokenInputRef.current.value.trim() : String(state.token || '').trim()
+    if (!repo || !token) {
+      closeCloudPicker()
+      setCloudError(t('backupCloudNeedConfig'))
       return
     }
-    if (!String(state.repo || '').trim() || !String(state.token || '').trim()) {
-      setCloudError(t('backupCloudNeedConfig'))
+    if (kind === 'restore') {
+      // 列表拿不到就只留行内错误，不弹空壳弹层。
+      if (!await loadCloudList()) return
+      // 撤掉待执行的关闭定时器，避免刚打开又被上一次动画关掉。
+      clearTimeout(closeTimerRef.current)
+      setCloudClosing(false)
+      setCloudPickerOpen(true)
       return
     }
     try {
@@ -620,11 +627,11 @@ export function BackupPanel(props) {
                   children: [
                     jsxs('div', { className: 'dsh-backup-restore-field', children: [
                       jsx('span', { className: 'dsh-backup-restore-label', children: t('backupRepo') }, 'repo-label'),
-                      jsx(SyncInput, { label: t('backupRepo'), value: state.repo, placeholder: t('backupRepoDesc'), disabled: !state.writable, onCommit: props.setBackupRepo }, 'repo-input'),
+                      jsx(SyncInput, { label: t('backupRepo'), value: state.repo, placeholder: t('backupRepoDesc'), disabled: !state.writable, inputRef: repoInputRef, onCommit: next => { pendingCommitRef.current = props.setBackupRepo(next) } }, 'repo-input'),
                     ] }, 'repo-field'),
                     jsxs('div', { className: 'dsh-backup-restore-field', children: [
                       jsx('span', { className: 'dsh-backup-restore-label', children: '令牌' }, 'token-label'),
-                      jsx(SyncInput, { label: '令牌', type: 'password', value: state.token, placeholder: t('backupTokenPlaceholder'), disabled: !state.writable, onCommit: props.setBackupToken }, 'token-input'),
+                      jsx(SyncInput, { label: '令牌', type: 'password', value: state.token, placeholder: t('backupTokenPlaceholder'), disabled: !state.writable, inputRef: tokenInputRef, onCommit: next => { pendingCommitRef.current = props.setBackupToken(next) } }, 'token-input'),
                     ] }, 'token-field'),
                     jsxs('div', { className: 'dsh-backup-restore-field', children: [
                       jsx('span', { className: 'dsh-backup-restore-label', children: t('backupPassword') }, 'password-label'),
@@ -632,7 +639,7 @@ export function BackupPanel(props) {
                     ] }, 'password-field'),
                     jsxs('div', { className: 'dsh-backup-restore-field', children: [
                       jsx('span', { className: 'dsh-backup-restore-label', children: t('backupProxy') }, 'proxy-label'),
-                      jsx(SyncInput, { label: t('backupProxy'), value: state.proxy, placeholder: t('backupProxyPlaceholder'), disabled: !state.writable, onCommit: props.setBackupProxy, inputRef: proxyInputRef }, 'proxy-input'),
+                      jsx(SyncInput, { label: t('backupProxy'), value: state.proxy, placeholder: t('backupProxyPlaceholder'), disabled: !state.writable, onCommit: next => { pendingCommitRef.current = props.setBackupProxy(next) }, inputRef: proxyInputRef }, 'proxy-input'),
                       jsx(Button, { variant: 'outline', size: 'sm', disabled: proxyTesting || !state.writable, onClick: runProxyTest, children: proxyTesting ? t('backupProxyTesting') : t('backupProxyTest') }, 'proxy-test'),
                     ] }, 'proxy-field'),
                   ],
