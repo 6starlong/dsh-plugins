@@ -1,6 +1,6 @@
 {
   "name": "@6starlong/dsh-plugins",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Starlong 的 DSH 插件套件：一个插件，多个可独立开关的模块。",
   "type": "module",
   "main": "lib/index.js",
@@ -43,7 +43,7 @@
   ],
   "dependencies": {
     "@6starlong/dsh-disk-cleanup": "^0.4.6",
-    "@6starlong/dsh-backup": "^0.1.0"
+    "@6starlong/dsh-backup": "^1.0.0"
   },
   "dsh": {
     "bundle": {
