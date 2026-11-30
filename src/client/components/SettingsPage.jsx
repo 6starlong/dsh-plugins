@@ -17,7 +17,7 @@ export function SettingsPage(props) {
       jsxs('div', {
         style: STYLE.pageHead,
         children: [
-          jsx('span', { style: STYLE.pageTitle, children: props.t('page') }),
+          jsx('span', { style: STYLE.pageTitle, children: props.t('fullName') }),
           jsxs('a', {
             href: REPO_URL,
             target: '_blank',

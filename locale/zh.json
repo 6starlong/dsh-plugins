@@ -1,1 +1,6 @@
-{}
+{
+  "meta": {
+    "title": "Starlong Plugins",
+    "description": "Starlong 的 DSH 插件套件：一个插件，多个可独立开关的模块。"
+  }
+}

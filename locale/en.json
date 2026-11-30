@@ -1,1 +1,6 @@
-{}
+{
+  "meta": {
+    "title": "Starlong Plugins",
+    "description": "Starlong's DSH plugin suite: one plugin with multiple independently toggleable modules."
+  }
+}

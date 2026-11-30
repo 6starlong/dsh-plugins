@@ -184,7 +184,7 @@ function apply(ctx) {
         id: PLUGIN_PACKAGE,
         // 导航按 order 升序排；取大值让套件页固定垫底。
         order: 1000,
-        label: () => t('page'),
+        label: () => t('name'),
         locale: NS,
         inject: () => ({ modules }),
       }, SettingsPage)),
