@@ -14,7 +14,11 @@ describe('备份规则', () => {
     const match = buildMatcher(DEFAULT_PRESET)
     expect(match('dsh-ops/shells/a.exe', 'a.exe', false)).toBe('extension:.exe')
     expect(match('rewind-snapshots/a.json', 'a.json', false)).toBe('pathSegment:rewind-snapshots')
-    expect(match('snapshot-cleanup-last-sweep.json', 'snapshot-cleanup-last-sweep.json', false)).toBe(null)
+  })
+  it('目录段规则不误伤同名的普通文件', () => {
+    const match = buildMatcher(DEFAULT_PRESET)
+    expect(match('foo/snapshots.json', 'snapshots.json', false)).toBe(null)
+    expect(match('plugin-state/last-sweep.json', 'last-sweep.json', false)).toBe(null)
   })
   it('临时与可再生文件命中文件名模式', () => {
     const match = buildMatcher(DEFAULT_PRESET)
