@@ -109,6 +109,8 @@ export function BackupPanel(props) {
     setCloudNotice('')
     setCloudError('')
     try {
+      // 刷新按钮点击时输入框刚失焦，提交仍在进行；先等落盘再读云端配置。
+      if (pendingCommitRef.current) await pendingCommitRef.current
       const data = await request(BACKUP_CLOUD_LIST_ROUTE, { proxy: currentProxy() })
       setCloudItems(data.items || [])
       setCloudSelected(null)
@@ -168,6 +170,7 @@ export function BackupPanel(props) {
       const data = await request(BACKUP_CLOUD_UPLOAD_ROUTE, { proxy: currentProxy() })
       if (!data?.started) throw new Error(t('backupCloudUploadFailed'))
       setCloudTask({ status: 'running', stage: 'select', sent: 0, size: 0, result: null, error: '', kind: 'upload' })
+      closeCloudPicker()
       void pollCloudTask()
     } catch (e) {
       setCloudError(e?.code === 'repo' ? t('backupCloudBadRepo') : (e?.code === 'config' ? t('backupCloudNeedConfig') : (e?.message || '')))
